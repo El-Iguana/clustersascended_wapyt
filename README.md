@@ -82,6 +82,9 @@ scripts/dev.sh start          # http://127.0.0.1:8098/clusters_ascended/
 On the same machine you are signed in automatically. To reach it from the
 rest of your network, run it as a service behind HTTPS (Caddy): see
 [Installing and running](../../wiki/Installing-and-Running).
+If it is only reachable on your home network, add `CA_REQUIRE_LOGIN=false` to
+`.env` and nobody on the network is asked to sign in (other addresses still
+get the sign-in form).
 
 Then create a **New cluster** and add maps with the wizard, or **Import** an
 existing podman-compose cluster (POK services sharing a ClusterId). You can

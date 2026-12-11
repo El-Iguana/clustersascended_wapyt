@@ -13,7 +13,9 @@ in `~/asa-cluster`). Full plan: `~/.claude/plans/tender-meandering-panda.md`.
 - `clusters-ascended-caddy.service`: Caddy (`~/.local/bin/caddy`, `deploy/Caddyfile`)
   serves **https://192.168.1.97:8099** with its internal CA and forwards to 8098.
   Browsers warn until `~/.local/share/caddy/pki/authorities/local/root.crt` is trusted
-  (pytincture's service worker also needs that). Sign in as admin / `CA_ADMIN_PASSWORD`.
+  (pytincture's service worker also needs that). `.env` has `CA_REQUIRE_LOGIN=false`
+  (the user's choice, LAN only): browsers on private/loopback addresses are signed in
+  automatically and Sign out is hidden; others get the form (admin / `CA_ADMIN_PASSWORD`).
 - All three maps are **adopted**: the app's containers (`--restart no`, labels
   `io.clustersascended.*`). The compose containers are kept as `asa-*.compose-old`;
   rollback is per map on its page. `asa-webadmin.service` is disabled, not deleted.
@@ -263,7 +265,8 @@ State: `data/` (git-ignored): `clusters.db`, `config-export.json`, `jobs/<id>.lo
 8. DOM misses are `JsNull` (falsy, not `None`).
 9. **Plain HTTP with sign-in works only on a literal loopback origin.** pytincture refuses
    `http://<lan-ip>` when auth is on ("Production authentication requires an HTTPS
-   canonical origin"). LAN access needs HTTPS in front (or a no-auth mode; not built).
+   canonical origin"). LAN access needs HTTPS in front. `CA_REQUIRE_LOGIN=false` skips the form
+   for LAN addresses (services/local_login.py) but still relies on that HTTPS deployment.
 10. No CDN (CSP `'self'`); the browser installs wapyt from `appcode/wapyt-99.99.99-*.whl`
     built by `../wa_pytincture_widgetset/scripts/dev_wheel.sh appcode` (needs a
     Python ≥ 3.13 with pip as `PYTHON=`).

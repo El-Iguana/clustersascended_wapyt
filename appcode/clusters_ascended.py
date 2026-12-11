@@ -21,7 +21,6 @@ from wapyt import (
     MainWindow,
     ToolbarButton,
     ToolbarConfig,
-    ToolbarSeparator,
     ToolbarSpacer,
     ToolbarText,
 )
@@ -86,12 +85,13 @@ class ClustersAscended(MainWindow):
                     ToolbarSpacer(),
                     ToolbarButton("theme", "Theme", "mdi-palette-outline"),
                     ToolbarText("user", "admin"),
-                    ToolbarSeparator(),
-                    ToolbarButton("logout", "Sign out", "mdi-logout"),
+                    # Hidden until the server says sign-in is on (CA_REQUIRE_LOGIN).
+                    ToolbarButton("logout", "Sign out", "mdi-logout", hidden=True),
                 ],
             ),
         )
         self.toolbar.on_click(self._on_toolbar_click)
+        spawn(self._show_sign_out(), "sign-in mode")
         # wapyt gives toolbar text no id: tag the brand (the first text) for its logo tile.
         texts = js.document.querySelectorAll(".wapyt-toolbar .wapyt-toolbar-text")
         if texts.length:
@@ -143,6 +143,12 @@ class ClustersAscended(MainWindow):
     def _on_key(self, event) -> None:
         if str(event.key) == "Escape":
             self._toggle_themes(False)
+
+    async def _show_sign_out(self) -> None:
+        from services.host_api import HostApi
+
+        if await HostApi().login_required_async():
+            self.toolbar.set_hidden("logout", False)
 
     async def _logout(self) -> None:
         options = js.Object.new()
