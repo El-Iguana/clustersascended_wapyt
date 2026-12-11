@@ -16,6 +16,12 @@ class HostApi:
     def __init__(self, _user: dict = None) -> None:
         self._user = _user or {}
 
+    def login_required(self) -> bool:
+        """False when the local network needs no sign-in (the page then hides Sign out)."""
+        from services.config import REQUIRE_LOGIN
+
+        return bool(REQUIRE_LOGIN)
+
     def memory_history(self, range_key: str = "24h") -> dict:
         """Every map's memory over time, stacked, with the host's RAM and budget."""
         from engine import history

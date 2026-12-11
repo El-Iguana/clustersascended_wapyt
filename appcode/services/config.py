@@ -19,6 +19,11 @@ ADMIN_USER = os.getenv("CA_ADMIN_USER", "admin")
 # Opening the app on this machine signs you in without the form (loopback only).
 LOCAL_LOGIN = os.getenv("CA_LOCAL_LOGIN", "true").lower() in ("1", "true", "yes", "on")
 
+# false: no sign-in at all for browsers on the local network (private, loopback
+# and link-local addresses): they are signed straight in as the admin, and the
+# Sign out button is hidden. Anyone else still gets the form.
+REQUIRE_LOGIN = os.getenv("CA_REQUIRE_LOGIN", "true").lower() not in ("0", "false", "no", "off")
+
 
 def session_secret() -> str:
     """Cookie-signing secret, persisted in data/session.key (``CA_SESSION_SECRET`` overrides)."""
