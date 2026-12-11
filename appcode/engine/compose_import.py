@@ -34,6 +34,7 @@ _MAP_NAMES = {
     "Extinction_WP": "Extinction", "Ragnarok_WP": "Ragnarok", "Valguero_WP": "Valguero",
     "Astraeos_WP": "Astraeos", "LostColony_WP": "Lost Colony", "Genesis_WP": "Genesis 1",
     "Genesis2_WP": "Genesis 2", "Fjordur_WP": "Fjordur",
+    "Dragontopia_WP": "Dragontopia",
 }
 
 

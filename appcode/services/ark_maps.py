@@ -12,6 +12,7 @@ MAPS = (
     ("Valguero_WP", "Valguero", "Valguero", "A free map: Aberration-style trench and an ice cave."),
     ("Astraeos_WP", "Astraeos", "Astraeos", "A large map inspired by Greek myth."),
     ("LostColony_WP", "Lost Colony", "LostColony", "Premium map."),
+    ("Dragontopia_WP", "Dragontopia", "Dragontopia", "Premium map: floating sky islands and new dragons."),
     ("Genesis_WP", "Genesis 1", "Genesis1", "Five biomes in a simulation, with missions."),
     ("BobsMissions_WP", "Club ARK", "ClubARK", "The social hub map."),
 )
