@@ -20,8 +20,38 @@ _lock = threading.Lock()
 _cache: dict = {"at": 0.0, "build": None, "error": ""}
 
 
+def manifest_path(install_dir: str) -> Path:
+    return Path(install_dir) / "steamapps" / f"appmanifest_{APP_ID}.acf"
+
+
+def version_of(build: Optional[str]) -> Optional[str]:
+    """ARK's version for a build, once some map has started on it."""
+    from engine import store
+
+    return store.build_versions().get(build) if build else None
+
+
+def learn_versions(servers) -> None:
+    """
+    At boot: take each map's last logged version, but only from a log written
+    after its install last changed (ctime too: a copied update keeps the
+    donor's mtime), so a version is never pinned to a build it did not run.
+    """
+    from engine import logtail, store
+
+    for s in servers:
+        log = logtail.log_path(s.saved_dir)
+        try:
+            st = manifest_path(s.install_dir).stat()
+            if log.stat().st_mtime <= max(st.st_mtime, st.st_ctime):
+                continue
+        except OSError:
+            continue
+        store.record_build_version(installed_build(s.install_dir), logtail.last_version(log))
+
+
 def installed_build(install_dir: str) -> Optional[str]:
-    path = Path(install_dir) / "steamapps" / f"appmanifest_{APP_ID}.acf"
+    path = manifest_path(install_dir)
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:

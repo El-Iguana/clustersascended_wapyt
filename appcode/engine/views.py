@@ -48,7 +48,8 @@ def build_info(server) -> dict:
     latest, error, at = steam.cached_latest()
     installed = steam.installed_build(server.install_dir)
     return {"installed": installed, "latest": latest, "checked_at": at or None, "error": error,
-            "update_available": bool(latest and installed and latest != installed)}
+            "update_available": bool(latest and installed and latest != installed),
+            "version": steam.version_of(installed), "latest_version": steam.version_of(latest)}
 
 
 def server_detail(server_id: str) -> Optional[dict]:
@@ -114,7 +115,8 @@ def quick_flags(server, cluster, settings) -> dict:
     return {"managed": managed, "exists": c is not None, "drift": drift, "held": server.held,
             "autostart": server.autostart, "desired": server.desired,
             "update_available": bool(latest and installed and latest != installed),
-            "installed_build": installed, "latest_build": latest}
+            "installed_build": installed, "latest_build": latest,
+            "version": steam.version_of(installed), "latest_version": steam.version_of(latest)}
 
 
 # -- saving -------------------------------------------------------------------

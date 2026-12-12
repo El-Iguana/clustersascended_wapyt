@@ -18,6 +18,7 @@ from typing import Optional
 _STAMP = re.compile(r"^\[(\d{4})\.(\d{2})\.(\d{2})-(\d{2})\.(\d{2})\.(\d{2}):(\d{3})\]")
 READY = re.compile(r"Server has completed startup and is now advertising for join\.(?: \(([\d.]+)GB Mem\))?")
 HANG = re.compile(r"Hang detected on GameThread")
+VERSION = re.compile(r"ARK Version: (\d+(?:\.\d+)+)")
 
 
 def stamp(line: str) -> Optional[datetime]:
@@ -33,16 +34,17 @@ def stamp(line: str) -> Optional[datetime]:
 
 @dataclass
 class Event:
-    kind: str                 # "ready" | "hang"
+    kind: str                 # "ready" | "hang" | "version"
     at: datetime
     mem_gb: Optional[float] = None
+    version: Optional[str] = None
 
 
 def scan(text: str, since: datetime) -> list[Event]:
-    """Ready and hang events stamped at or after ``since``."""
+    """Ready, hang and game-version events stamped at or after ``since``."""
     events = []
     for line in text.splitlines():
-        if "advertising for join" not in line and "Hang detected" not in line:
+        if "advertising for join" not in line and "Hang detected" not in line and "ARK Version" not in line:
             continue
         at = stamp(line)
         if at is None or at < since:
@@ -52,7 +54,19 @@ def scan(text: str, since: datetime) -> list[Event]:
             events.append(Event("ready", at, float(m.group(1)) if m.group(1) else None))
         elif HANG.search(line):
             events.append(Event("hang", at))
+        elif (v := VERSION.search(line)):
+            events.append(Event("version", at, version=v.group(1)))
     return events
+
+
+def last_version(path: Path) -> Optional[str]:
+    """The last "ARK Version: x.y" in a log, or None."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    found = VERSION.findall(text)
+    return found[-1] if found else None
 
 
 def log_path(saved_dir: str) -> Path:

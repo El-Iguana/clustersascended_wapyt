@@ -13,7 +13,7 @@ from services.fmt import duration, gib, phase_label
 from services.host_api import HostApi
 from services.jobs_api import JobsApi
 from services.server_api import ServerApi
-from ui.common import Listeners, attr, closest, esc, failed, map_colour, spawn, toast
+from ui.common import Listeners, attr, closest, esc, failed, map_colour, spawn, toast, version_html
 
 REFRESH_MS = 3000
 
@@ -309,6 +309,7 @@ class DashboardView:
     <span class="ca-badge" data-kind="{kind}">{esc(label)}</span>
   </header>
   <div class="ca-sub"><span class="ca-k">Needs</span> {gib(s["need_start"])} to start · {gib(s["need"])} running{fits}</div>
+  <div class="ca-sub"><span class="ca-k">Version</span> {version_html(flags.get("version"), flags.get("installed_build"))}</div>
   <div class="ca-chips">{''.join(chips)}</div>
   {held}
   {preview}
@@ -327,6 +328,7 @@ class DashboardView:
   <div class="ca-stats">
     <div><span class="ca-k">Needs</span> {gib(s["need"])} running · {gib(s["need_start"])} to start</div>
     <div><span class="ca-k">Memory</span> {mem}</div>
+    <div><span class="ca-k">Version</span> {version_html(flags.get("version"), flags.get("installed_build"))}</div>
   </div>
   <div class="ca-sub">{uptime.lstrip(" ·")}</div>
   <details class="ca-more ca-sub"><summary>Details</summary>{esc(s["map"])} · port {s["game_port"]} · RCON {s["rcon_port"]}

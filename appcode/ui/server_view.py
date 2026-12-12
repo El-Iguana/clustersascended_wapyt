@@ -16,7 +16,7 @@ from wapyt import message
 
 from services.fmt import duration, gib, phase_label
 from services.server_api import ServerApi
-from ui.common import Listeners, attr, closest, esc, failed, spawn, toast
+from ui.common import Listeners, attr, closest, esc, failed, spawn, toast, version_html
 from ui.console_tab import ConsoleTab
 from ui.files_tab import FilesTab
 from ui.players_tab import PlayersTab
@@ -230,7 +230,7 @@ class ServerView:
 <div class="ca-stats">
   <div><span class="ca-k">Needs</span> {gib(d["need"])} running · {gib(d.get("need_start"))} to start</div><div><span class="ca-k">Memory</span> {mem}</div>
   <div><span class="ca-k">Players</span> {who}</div><div><span class="ca-k">Up</span> {up}</div>
-  <div><span class="ca-k">Build</span> {esc(build.get("installed") or "?")}</div>
+  <div><span class="ca-k">Version</span> {version_html(build.get("version"), build.get("installed"))}</div>
 </div>
 {"".join(f'<div class="ca-note">{n}</div>' for n in notes)}
 <div class="ca-actions">{"".join(b)}</div>"""

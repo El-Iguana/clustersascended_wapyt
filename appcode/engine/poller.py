@@ -185,6 +185,9 @@ def _follow_log(server, lv) -> None:
             lv.ready_mem = event.mem_gb
         elif event.kind == "hang":
             lv.hang = True
+        elif event.kind == "version":
+            from engine import steam
+            store.record_build_version(steam.installed_build(server.install_dir), event.version)
 
 
 def _poll_players(server, cluster, lv, now: float) -> None:
