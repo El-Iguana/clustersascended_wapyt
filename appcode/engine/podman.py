@@ -103,6 +103,12 @@ def exec_(name: str, argv: list[str], timeout: float = 30) -> int:
     return run(["exec", name, *argv], timeout=timeout, check=False).returncode
 
 
+def kill(name: str) -> str:
+    """SIGKILL now: no save, no grace. Returns stderr."""
+    cp = run(["kill", name], timeout=60, check=False)
+    return cp.stderr or ""
+
+
 def stop(name: str, grace: int) -> str:
     """Stop with a long grace; returns stderr (podman says when it had to SIGKILL)."""
     cp = run(["stop", "-t", str(grace), name], timeout=grace + 120)

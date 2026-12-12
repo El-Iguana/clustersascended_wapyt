@@ -460,3 +460,76 @@ def test_update_cluster_counts_down_first_and_leaves_stopped_maps_stopped(cluste
     ops = [(c[0], c[-1]) for c in cluster_env["calls"]() if c[0] in ("start", "stop")]
     assert ops[-1] == ("start", "asa-lc") and ("start", "asa-ast") in ops[-4:-1]   # AST: update pass only
     state.request_refresh()
+
+
+# -- force stop and stop all ---------------------------------------------------------
+
+def test_force_stop_kills_without_saving_and_is_not_a_crash(cluster_env):
+    from engine import store, supervisor
+
+    store_srv = store.server("lc")
+    store_srv.autostart = True
+    store.save_server(store_srv)
+    assert wait_job(supervisor.enqueue("start", "lc")["job"]["id"])["state"] == "done"
+    before = list(cluster_env["rcons"]["lc"].commands)
+    r = supervisor.force_stop("lc")
+    assert r["ok"], r
+    j = wait_job(r["job"]["id"])
+    assert j["state"] == "done" and "force stopped" in j["summary"], log_of(j["id"])
+    assert ["kill", "asa-lc"] in cluster_env["calls"]()
+    assert cluster_env["rcons"]["lc"].commands == before          # no SaveWorld, no DoExit
+    assert store.server("lc").desired == "stopped"
+    time.sleep(1)                                                  # the poller sees it go
+    assert not [x for x in store.jobs(limit=50, states=("queued", "running")) if x["server"] == "lc"]
+    runs = store.recent_runs("lc", 0)
+    assert runs and runs[0]["end_reason"] == "force stop"
+
+
+def test_force_stop_stops_a_loading_start_and_drops_queued_jobs(cluster_env):
+    from engine import store, supervisor
+
+    cluster_env["configure"]("asa-lc", on_start="silent")
+    loading = supervisor.enqueue("start", "lc")
+    time.sleep(0.5)
+    queued = store.add_job("lifecycle", "restart", "lc", {}, "admin")
+    r = supervisor.force_stop("lc")
+    assert r["ok"], r
+    assert wait_job(r["job"]["id"])["state"] == "done"
+    assert wait_job(loading["job"]["id"])["state"] == "cancelled"
+    assert store.job(queued)["state"] == "cancelled"
+
+
+def test_force_stop_is_refused_during_an_update(cluster_env):
+    from engine import store, supervisor
+
+    job = store.add_job("lifecycle", "update", "lc", {}, "admin", state="running")
+    r = supervisor.force_stop("lc")
+    assert not r["ok"] and "update" in r["error"]
+    store.set_job(job, state="done")
+
+
+def test_force_stop_of_a_stopped_map_is_harmless(cluster_env):
+    from engine import supervisor
+
+    j = wait_job(supervisor.force_stop("ast")["job"]["id"])
+    assert j["state"] == "done" and "already stopped" in j["summary"]
+
+
+def test_stop_all_stops_running_maps_and_drops_queued_starts(cluster_env):
+    from engine import store, supervisor
+    from services.server_api import ServerApi
+
+    assert wait_job(supervisor.enqueue("start", "lc")["job"]["id"])["state"] == "done"
+    cluster_env["configure"]("asa-ast", on_start="silent")
+    loading = supervisor.enqueue("start", "ast")
+    time.sleep(0.5)
+    queued = supervisor.enqueue("start", "gen")
+    r = ServerApi().stop_cluster("main")
+    assert r["ok"], r
+    assert sorted(r["queued"]) == ["AST", "LC"] and r["dropped"] == 1
+    assert store.job(queued["job"]["id"])["state"] == "cancelled"
+    assert wait_job(loading["job"]["id"])["state"] == "cancelled"
+    stops = [j for j in store.jobs(limit=50) if j["kind"] == "stop"]
+    for j in stops:
+        assert wait_job(j["id"], timeout=30)["state"] == "done", log_of(j["id"])
+    assert "SaveWorld" in cluster_env["rcons"]["lc"].commands

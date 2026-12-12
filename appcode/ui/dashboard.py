@@ -22,7 +22,7 @@ STAGES = {
     "queued": "Waiting its turn", "running": "Starting", "waiting_memory": "Waiting for memory",
     "preparing": "Getting ready", "loading": "Loading the world", "verifying": "Checking it answers",
     "settling": "Settling", "measuring": "Measuring memory", "retrying": "Retrying",
-    "stopping": "Saving and stopping", "making_room": "Making room", "backing_up": "Backing up",
+    "stopping": "Saving and stopping", "force_stopping": "Force stopping", "making_room": "Making room", "backing_up": "Backing up",
     "restoring": "Unpacking the backup", "updating": "Updating", "warning": "Counting down in chat", "copying": "Copying game files",
 }
 CANCELLABLE = ("start", "restart", "make_room_start", "update", "warned_restart", "add_map", "update_cluster")
@@ -189,8 +189,10 @@ class DashboardView:
                               f'<span class="mdi {icon}"></span> {title} <span class="ca-count">{len(servers)}</span>'
                               f'</h4><div class="ca-grid">{cards}</div></div>')
         behind = " ca-primary" if any((s.get("flags") or {}).get("update_available") for s in c["servers"]) else ""
+        stop_all = (f'<button class="ca-btn ca-danger" data-act="stop_cluster" data-cluster="{esc(c["id"])}">'
+                    '<span class="mdi mdi-stop-circle-outline"></span> Stop all</button> ') if active else ""
         buttons = (f'<button class="ca-btn" data-act="start_cluster" data-cluster="{esc(c["id"])}">'
-                   '<span class="mdi mdi-play-box-multiple-outline"></span> Start all</button> '
+                   '<span class="mdi mdi-play-box-multiple-outline"></span> Start all</button> ' + stop_all +
                    f'<button class="ca-btn{behind}" data-act="update_cluster" data-cluster="{esc(c["id"])}">'
                    '<span class="mdi mdi-update"></span> Update all</button>') if c["servers"] else ""
         grid = ("".join(groups) if c["servers"] else
@@ -283,6 +285,10 @@ class DashboardView:
                                f'<span class="mdi mdi-restart"></span> Restart</button>')
             buttons.append(f'<button class="ca-btn ca-danger" data-act="stop" data-id="{sid}">'
                            f'<span class="mdi mdi-stop"></span> Stop</button>')
+        if (job and job["kind"] == "stop") or (phase == "stopping" and not (job and job["kind"] == "force_stop")):
+            buttons.append(f'<button class="ca-btn ca-danger" data-act="force_stop" data-id="{sid}" '
+                           f'title="Kill it now, without saving"><span class="mdi mdi-stop-circle-outline"></span> '
+                           f'Force stop</button>')
         if job:
             buttons.append(f'<a class="ca-btn" href="#/jobs/{job["id"]}"><span class="mdi mdi-text-long"></span> Job</a>')
 
@@ -347,6 +353,8 @@ class DashboardView:
             spawn(self._start_cluster(attr(btn, "data-cluster")), "start cluster")
         elif act == "update_cluster":
             spawn(self._update_cluster(attr(btn, "data-cluster")), "update cluster")
+        elif act == "stop_cluster":
+            spawn(self._stop_cluster(attr(btn, "data-cluster")), "stop cluster")
         else:
             spawn(self._act(attr(btn, "data-id"), act), act)
 
@@ -370,6 +378,15 @@ class DashboardView:
             if not await message.confirm(f"Save the world and restart {name}?", title="Restart map",
                                          ok_text="Restart"):
                 return
+        elif act == "force_stop":
+            if not await message.confirm(f"Force stop {name} now?\n\nIt is killed without saving: anything since the last autosave is lost. Use it when a normal stop is stuck or the map has frozen.", title="Force stop",
+                                         ok_text="Force stop", danger=True):
+                return
+            result = await ServerApi().force_stop_async(sid)
+            if not failed(result, f"force stop {name}"):
+                toast(f"Force stopping {name}…", kind="success")
+            await self.refresh()
+            return
         elif act == "make_room_start":
             victims = [self._server_by_id(v).get("name", v) for v in (s.get("preview") or {}).get("victims", [])]
             if not await message.confirm(
@@ -396,6 +413,21 @@ class DashboardView:
         result = await ServerApi().start_cluster_async(cluster_id)
         if not failed(result, "queue the starts"):
             toast(f"Queued: {', '.join(result['queued']) or 'nothing (all running)'}.", kind="success")
+        await self.refresh()
+
+    async def _stop_cluster(self, cluster_id: str) -> None:
+        cluster = next((c for c in self.data.get("clusters", []) if c["id"] == cluster_id), {})
+        running = [s for s in cluster.get("servers", []) if is_active(s)]
+        players = sum(len(s.get("players") or []) for s in running)
+        extra = f"\n\n{players} player(s) are online." if players else ""
+        if not await message.confirm(
+                f"Save and stop every running map in {cluster.get('name', 'this cluster')}?\n\n"
+                "Each world is saved first. Starts still waiting in the queue are cancelled." + extra,
+                title="Stop all", ok_text="Save and stop all", danger=True):
+            return
+        result = await ServerApi().stop_cluster_async(cluster_id)
+        if not failed(result, "stop the maps"):
+            toast(f"Stopping: {', '.join(result['queued']) or 'nothing was running'}.", kind="success")
         await self.refresh()
 
     async def _update_cluster(self, cluster_id: str) -> None:

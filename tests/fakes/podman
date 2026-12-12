@@ -144,6 +144,14 @@ def main(argv):
         save(data)
         print(name)
         return 0
+    if cmd == "kill":
+        if c.get("state") != "running":
+            print(f"Error: can only kill running containers. {name} is in state {c.get('state')}", file=sys.stderr)
+            return 125
+        c["state"], c["exit_code"] = "exited", 137
+        save(data)
+        print(name)
+        return 0
     if cmd == "stop":
         c["state"], c["exit_code"] = "exited", 0
         save(data)

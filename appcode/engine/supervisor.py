@@ -228,6 +228,72 @@ def cancel(job_id: int) -> dict:
     return {"ok": True, "was": "running"}
 
 
+# Killing a map mid-way through these could break its install or its files.
+FORCE_STOP_UNSAFE = frozenset({"update", "update_cluster", "restore", "add_map", "remove_map", "adopt",
+                               "rollback", "retire_old"})
+
+
+def force_stop(server_id: str, requested_by: str = "admin") -> dict:
+    """
+    Kill a map now, without saving, outside the queue (a normal stop may be the
+    thing that is stuck). Its queued jobs are dropped and a loading start is
+    stopped. Refused while an update, restore or similar touches it.
+    """
+    server = store.server(server_id)
+    if server is None:
+        return {"ok": False, "error": "Unknown server."}
+    with _enqueue_lock:
+        active = store.jobs(limit=200, states=ACTIVE)
+        for j in active:
+            touches = j["server"] == server_id or server_id in (j["params"].get("servers") or [])
+            if touches and j["state"] == "running" and j["kind"] in FORCE_STOP_UNSAFE:
+                return {"ok": False, "error": f"{server.name} has a {j['kind'].replace('_', ' ')} job running; "
+                                              "force stopping now could break its files. Wait for it or cancel it."}
+            if j["kind"] == "force_stop" and j["server"] == server_id:
+                return {"ok": False, "error": f"{server.name} is already being force stopped."}
+        for j in active:
+            if j["server"] != server_id or j["lane"] == "io":
+                continue
+            if j["state"] == "queued":
+                store.set_job(j["id"], state="cancelled", finished=time.time(), stage="cancelled",
+                              summary="Cancelled by a force stop.")
+            elif j["kind"] in CANCELLABLE:
+                with _aborts_lock:
+                    _cancels.add(j["id"])
+        abort_flag(server_id).set()
+        job_id = store.add_job("stop", "force_stop", server_id, {}, requested_by, state="running")
+        store.set_job(job_id, started=time.time(), stage="force_stopping")
+        store.audit(requested_by, "force stop", server_id, {})
+    threading.Thread(target=_run_force_stop, args=(job_id, server_id), name=f"ca-force-{server_id}",
+                     daemon=True).start()
+    return {"ok": True, "job": store.job(job_id)}
+
+
+def _run_force_stop(job_id: int, server_id: str) -> None:
+    from engine import lifecycle
+
+    log = JobLog(job_id)
+    final = "done"
+    try:
+        summary = lifecycle.force_stop(server_id, log)
+    except Exception as exc:  # noqa: BLE001 - report it on the job
+        final, summary = "failed", str(exc) or exc.__class__.__name__
+        log(f"Failed: {summary}")
+    store.set_job(job_id, state=final, finished=time.time(), stage=final, summary=summary[:500])
+
+
+def cancel_queued_starts(server_ids) -> int:
+    """Drop queued starts of these maps (so a Stop all is not undone by the queue)."""
+    ids, n = set(server_ids), 0
+    with _enqueue_lock:
+        for j in store.jobs(limit=200, states=("queued",)):
+            if j["server"] in ids and j["kind"] in admission.START_KINDS | {"warned_restart"}:
+                store.set_job(j["id"], state="cancelled", finished=time.time(), stage="cancelled",
+                              summary="Cancelled by Stop all.")
+                n += 1
+    return n
+
+
 def cancel_queue() -> int:
     """Drop every queued start (the running one carries on)."""
     n = 0

@@ -45,6 +45,30 @@ class ServerApi:
         return {"ok": bool(queued) or not refused, "queued": queued, "refused": refused,
                 "error": "; ".join(refused)}
 
+    def force_stop(self, server_id: str) -> dict:
+        """Kill the map now, without saving (for a map that will not stop)."""
+        from engine import supervisor
+        from services.auth import actor
+
+        return supervisor.force_stop(str(server_id), requested_by=actor(self._user))
+
+    def stop_cluster(self, cluster_id: str) -> dict:
+        """Save and stop every running map of the cluster; queued starts are dropped."""
+        from engine import state, store, supervisor
+        from engine.models import COMMITTED
+        from services.auth import actor
+
+        servers = store.servers(str(cluster_id))
+        dropped = supervisor.cancel_queued_starts([s.id for s in servers])
+        queued, refused = [], []
+        for s in sorted(servers, key=lambda s: -s.priority):     # least important first
+            if state.phase(s.id) not in COMMITTED:
+                continue
+            r = supervisor.enqueue("stop", s.id, requested_by=actor(self._user))
+            (queued if r.get("ok") else refused).append(s.name if r.get("ok") else f"{s.name}: {r.get('error')}")
+        return {"ok": bool(queued) or not refused, "queued": queued, "refused": refused, "dropped": dropped,
+                "error": "; ".join(refused)}
+
     def update_cluster(self, cluster_id: str) -> dict:
         """Save and stop every running map, then update each map that is behind. None restart."""
         from engine import supervisor
