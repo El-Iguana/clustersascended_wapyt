@@ -207,6 +207,9 @@ class ServerView:
             b.append('<button class="ca-btn" data-act="restart"><span class="mdi mdi-restart"></span> Restart</button>')
         if phase in ("ready", "starting"):
             b.append('<button class="ca-btn ca-danger" data-act="stop"><span class="mdi mdi-stop"></span> Stop</button>')
+        if phase in ("ready", "starting", "stopping"):
+            b.append('<button class="ca-btn ca-danger" data-act="force_stop" title="Kill it now, without saving">'
+                     '<span class="mdi mdi-stop-circle-outline"></span> Force stop</button>')
         if cont.get("known") and cont.get("exists") and not cont.get("managed"):
             b.append('<button class="ca-btn" data-act="adopt"><span class="mdi mdi-hand-heart-outline"></span> Adopt</button>')
         if cont.get("old_exists"):
@@ -373,6 +376,15 @@ class ServerView:
             title = {"retire_old": "Remove old container"}.get(act, act.capitalize())
             if not await message.confirm(text, title=title, ok_text=ok, danger=danger):
                 return
+        if act == "force_stop":
+            if not await message.confirm(f"Force stop {name} now?\n\nIt is killed without saving: anything since the last autosave is lost. Use it when a normal stop is stuck or the map has frozen.", title="Force stop",
+                                         ok_text="Force stop", danger=True):
+                return
+            result = await ServerApi().force_stop_async(self.server_id)
+            if not failed(result, f"force stop {name}"):
+                toast(f"Force stopping {name}…", kind="success")
+            await self.refresh_status()
+            return
         if act == "remove_map":
             box = js.document.querySelector('#ca-view input[name="delete_files"]')
             wipe = bool(box and box.checked)

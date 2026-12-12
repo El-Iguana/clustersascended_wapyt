@@ -484,6 +484,41 @@ def stop(server_id: str, log, reason: str = "stop", save: bool = True) -> str:
     return f"{server.name} stopped."
 
 
+def force_stop(server_id: str, log) -> str:
+    """
+    Kill the map now: no SaveWorld, no grace. For a map that will not stop
+    (or a stop that hangs). Unsaved progress since the last autosave is lost.
+    Marked as wanted, so it is not taken for a crash and restarted.
+    """
+    server = store.server(server_id)
+    if server is None:
+        raise RuntimeError("Unknown server.")
+    _desire(server_id, "stopped")
+    info = podman.inspect(server.container_name)
+    if info is None or not (info.get("State") or {}).get("Running"):
+        log(f"{server.name} is already stopped.")
+        state.request_refresh()
+        return f"{server.name} was already stopped."
+    state.set_override(server_id, "stopping")
+    state.set_end_reason(server_id, "force stop")
+    try:
+        log(f"Force stopping {server.name}: killing it without saving.")
+        err = podman.kill(server.container_name).strip()
+        if err:
+            log(f"podman: {err[:300]}")
+        info = podman.inspect(server.container_name)
+        if info is not None and (info.get("State") or {}).get("Running"):
+            raise RuntimeError(f"{server.name} is still running after the kill: {err or 'podman gave no reason'}")
+    finally:
+        state.request_refresh()
+        for _ in range(12):
+            if state.live(server_id).container_state != "running":
+                break
+            time.sleep(POLL_S / 2)
+        state.set_override(server_id, None)
+    return f"{server.name} was force stopped (not saved)."
+
+
 def _save_for_stop(server, eff, settings, log) -> bool:
     """SaveWorld, then wait for it to land on disk. True when ASA confirmed the save."""
     asked = time.time()
