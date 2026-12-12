@@ -157,6 +157,26 @@ def save_host_settings(settings: HostSettings) -> None:
     export_config()
 
 
+# -- game versions ---------------------------------------------------------------
+# ARK's own version ("101.19", what players see) per Steam build, learnt from
+# the "ARK Version:" line a map logs when it starts.
+
+def build_versions() -> dict:
+    row = conn().execute("SELECT value FROM settings WHERE key='build_versions'").fetchone()
+    return json.loads(row[0]) if row else {}
+
+
+def record_build_version(build: Optional[str], version: Optional[str]) -> None:
+    if not build or not version:
+        return
+    known = build_versions()
+    if known.get(build) == version:
+        return
+    known[build] = version
+    conn().execute("INSERT INTO settings(key, value) VALUES('build_versions', ?) "
+                   "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (json.dumps(known),))
+
+
 # -- clusters and servers ------------------------------------------------------
 
 def clusters() -> list[Cluster]:

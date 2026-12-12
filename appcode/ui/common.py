@@ -118,3 +118,12 @@ class Listeners:
             except Exception:  # noqa: BLE001
                 pass
         self._items = []
+
+
+def version_html(version, build) -> str:
+    """ "101.19 (build 27334769)": ARK's version once known, else just the Steam build."""
+    if not build:
+        return "?"
+    if version:
+        return f'{esc(version)} <span class="ca-sub">(build {esc(build)})</span>'
+    return f"build {esc(build)}"

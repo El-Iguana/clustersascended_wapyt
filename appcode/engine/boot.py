@@ -20,6 +20,11 @@ def start_engine() -> None:
         scheduler.ensure_defaults()
         _import_old_player_log()
         try:
+            from engine import steam
+            steam.learn_versions(store.servers())
+        except Exception as exc:  # noqa: BLE001 - only a label
+            print(f"[clusters-ascended] could not read game versions: {exc!r}", flush=True)
+        try:
             poller.tick()   # a first reading before any request arrives
         except Exception as exc:  # noqa: BLE001
             print(f"[clusters-ascended] first poll failed: {exc!r}", flush=True)
