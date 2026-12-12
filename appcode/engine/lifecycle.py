@@ -495,20 +495,30 @@ def force_stop(server_id: str, log) -> str:
         raise RuntimeError("Unknown server.")
     _desire(server_id, "stopped")
     info = podman.inspect(server.container_name)
-    if info is None or not (info.get("State") or {}).get("Running"):
+    if not podman.alive(info):
         log(f"{server.name} is already stopped.")
         state.request_refresh()
         return f"{server.name} was already stopped."
+    status = ((info.get("State") or {}).get("Status") or "").lower()
     state.set_override(server_id, "stopping")
     state.set_end_reason(server_id, "force stop")
     try:
-        log(f"Force stopping {server.name}: killing it without saving.")
+        log(f"Force stopping {server.name}{' (its stop is still under way)' if status == 'stopping' else ''}: "
+            "killing it without saving.")
         err = podman.kill(server.container_name).strip()
         if err:
             log(f"podman: {err[:300]}")
-        info = podman.inspect(server.container_name)
-        if info is not None and (info.get("State") or {}).get("Running"):
-            raise RuntimeError(f"{server.name} is still running after the kill: {err or 'podman gave no reason'}")
+        info = _wait_dead(server.container_name, FORCE_WAIT_S)
+        if podman.alive(info):
+            pid = (info.get("State") or {}).get("Pid")
+            if pid:
+                log(f"Still up after podman kill: killing its process ({pid}) directly.")
+                perr = podman.kill_pid(pid).strip()
+                if perr:
+                    log(f"kill: {perr[:300]}")
+                info = _wait_dead(server.container_name, FORCE_WAIT_S)
+        if podman.alive(info):
+            raise RuntimeError(f"{server.name} is still up after the kill: {err or 'podman gave no reason'}")
     finally:
         state.request_refresh()
         for _ in range(12):
@@ -517,6 +527,19 @@ def force_stop(server_id: str, log) -> str:
             time.sleep(POLL_S / 2)
         state.set_override(server_id, None)
     return f"{server.name} was force stopped (not saved)."
+
+
+FORCE_WAIT_S = 15
+
+
+def _wait_dead(name: str, seconds: float):
+    """Inspect until the container has no live process (or time runs out); the last inspect."""
+    end = time.time() + seconds
+    info = podman.inspect(name)
+    while podman.alive(info) and time.time() < end:
+        time.sleep(0.5)
+        info = podman.inspect(name)
+    return info
 
 
 def _save_for_stop(server, eff, settings, log) -> bool:

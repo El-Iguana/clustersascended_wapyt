@@ -610,3 +610,46 @@ def test_update_donor_prefers_its_cluster_and_skips_busy_or_shared_installs(clus
     store.save_server(shared)
     assert lifecycle.update_donor(lc, "200") is None
     assert lifecycle.update_donor(lc, None) is None
+
+
+def test_force_stop_kills_a_map_whose_stop_is_still_under_way(cluster_env):
+    """podman reports "stopping" with Running false while a stop waits out its grace."""
+    from engine import supervisor
+
+    assert wait_job(supervisor.enqueue("start", "lc")["job"]["id"])["state"] == "done"
+    cluster_env["configure"]("asa-lc", state="stopping")
+    j = wait_job(supervisor.force_stop("lc")["job"]["id"])
+    assert j["state"] == "done" and "force stopped" in j["summary"], log_of(j["id"])
+    assert "its stop is still under way" in log_of(j["id"])
+    assert ["kill", "asa-lc"] in cluster_env["calls"]()
+
+
+def test_force_stop_kills_the_process_when_podman_kill_does_nothing(cluster_env, monkeypatch):
+    from engine import lifecycle, podman, supervisor
+
+    monkeypatch.setattr(lifecycle, "FORCE_WAIT_S", 0.5)
+    assert wait_job(supervisor.enqueue("start", "lc")["job"]["id"])["state"] == "done"
+    cluster_env["configure"]("asa-lc", state="stopping", unkillable=True)
+    killed = []
+
+    def kill_pid(pid):
+        killed.append(pid)
+        cluster_env["configure"]("asa-lc", state="exited", unkillable=False)
+        return ""
+    monkeypatch.setattr(podman, "kill_pid", kill_pid)
+    j = wait_job(supervisor.force_stop("lc")["job"]["id"])
+    assert j["state"] == "done", log_of(j["id"])
+    assert killed == [4242]
+    assert "killing its process (4242) directly" in log_of(j["id"])
+
+
+def test_force_stop_reports_a_map_it_could_not_kill(cluster_env, monkeypatch):
+    from engine import lifecycle, podman, supervisor
+
+    monkeypatch.setattr(lifecycle, "FORCE_WAIT_S", 0.5)
+    monkeypatch.setattr(podman, "kill_pid", lambda pid: "kill: (4242) - Operation not permitted")
+    assert wait_job(supervisor.enqueue("start", "lc")["job"]["id"])["state"] == "done"
+    cluster_env["configure"]("asa-lc", state="running", unkillable=True)
+    j = wait_job(supervisor.force_stop("lc")["job"]["id"], timeout=30)
+    assert j["state"] == "failed" and "still up after the kill" in j["summary"], log_of(j["id"])
+    cluster_env["configure"]("asa-lc", state="exited", unkillable=False)

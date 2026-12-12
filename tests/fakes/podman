@@ -107,7 +107,8 @@ def main(argv):
         return 125
     if cmd == "inspect":
         print(json.dumps([{"Name": name, "State": {"Status": c["state"], "Running": c["state"] == "running",
-                                                   "CgroupPath": "", "ExitCode": c.get("exit_code", 0)},
+                                                   "CgroupPath": "", "ExitCode": c.get("exit_code", 0),
+                                                   "Pid": 4242 if c["state"] in ("running", "stopping") else 0},
                            "Config": {"Labels": c.get("labels") or {}}}]))
         return 0
     if cmd == "rm":
@@ -145,7 +146,9 @@ def main(argv):
         print(name)
         return 0
     if cmd == "kill":
-        if c.get("state") != "running":
+        if c.get("state") not in ("running", "stopping") or c.get("unkillable"):
+            if c.get("unkillable"):
+                return 0                       # says nothing, changes nothing (the fallback test)
             print(f"Error: can only kill running containers. {name} is in state {c.get('state')}", file=sys.stderr)
             return 125
         c["state"], c["exit_code"] = "exited", 137
