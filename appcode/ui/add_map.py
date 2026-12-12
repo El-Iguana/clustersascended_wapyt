@@ -91,8 +91,8 @@ class AddMapView:
 </section>
 <section class="ca-card ca-form"><h2>4. Add it</h2>
   <div class="ca-sub">It joins <b>{esc(d["cluster"]["name"])}</b> with the cluster's game settings, mods and
-    travel between maps, comes last in priority ({d["priority"]}), and does not start on its own after a reboot
-    (change both on its page).</div>
+    travel between maps. It is not in the cluster's lineup, so it does not start on its own after a reboot
+    (drag it into the lineup on the cluster's Lineup tab).</div>
   <label class="ca-radio"><input type="checkbox" name="start_after"> Start it when it is ready</label>
   <div class="ca-actions"><button class="ca-btn ca-primary" data-act="create" disabled><span class="mdi mdi-plus"></span>
     Add the map</button><span class="ca-sub" id="ca-add-why"></span></div>

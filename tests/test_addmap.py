@@ -35,7 +35,7 @@ def test_suggestions(cluster_env, tmp_path):
     d = addmap.suggest("main")
     assert d["session"] == "OldManGan4"
     assert d["game_port"] > max(s.game_port for s in store.servers())
-    assert d["priority"] == 4 and d["busy"] == []
+    assert d["priority"] == 99 and d["busy"] == []      # not in the lineup: unranked
     assert [s["id"] for s in d["sources"]] == ["lc"] and d["sources"][0]["build"] == "26564816"
 
 
@@ -79,7 +79,7 @@ def test_add_by_copy_then_start(cluster_env, tmp_path, monkeypatch):
     assert j["state"] == "done", log_of(j["id"])
     s = store.server("theisland")
     assert (s.map_name, s.session_name, s.game_port, s.priority, s.autostart) == \
-        ("TheIsland_WP", "Isle4", 7811, 4, False)
+        ("TheIsland_WP", "Isle4", 7811, 99, False)
     assert Path(s.install_dir, "ShooterGame/Binaries/Win64/ArkAscendedServer.exe").read_text() == "x" * 1000
     assert Path(s.saved_dir).is_dir()
     assert s.container_name == "asa-theisland"

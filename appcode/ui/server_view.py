@@ -256,11 +256,9 @@ class ServerView:
   <label class="ca-field"><span class="ca-field-label">MAP_NAME</span><span class="ca-field-input"><input name="map_name" value="{esc(s["map_name"])}" spellcheck="false"></span></label>
   <label class="ca-field"><span class="ca-field-label">Game / RCON port</span><span class="ca-field-input">
     <input name="game_port" value="{s["game_port"]}"><input name="rcon_port" value="{s["rcon_port"]}"></span></label>
-  <label class="ca-field"><span class="ca-field-label">Priority</span><span class="ca-field-input"><input name="priority" value="{s["priority"]}"></span>
-    <span class="ca-help">1 is the most important. The least important map is stopped first to make room.</span></label>
-  <label class="ca-field"><span class="ca-field-label">Autostart</span><span class="ca-field-input"><select name="autostart">
-    <option value="on"{" selected" if s.get("autostart") else ""}>On: start after a reboot, restart after a crash</option>
-    <option value="off"{"" if s.get("autostart") else " selected"}>Off</option></select></span></label>
+  <div class="ca-field"><span class="ca-field-label">Lineup</span><span class="ca-field-input">
+    {"#" + str(s["priority"]) + " in the cluster's lineup: starts again after a reboot, restarts after a crash" if s.get("autostart") else "Not in the lineup: starts only by hand"}</span>
+    <span class="ca-help"><a href="#/cluster/{esc(s["cluster"])}/lineup">Change it on the cluster's Lineup tab</a>.</span></div>
   <label class="ca-field"><span class="ca-field-label">Memory need</span><span class="ca-field-input"><input name="need_override" value="{esc(need)}" placeholder="learned: {gib(d["need"])}"><span class="ca-unit">GiB</span></span>
     <span class="ca-help">Leave empty to use what it has needed recently.</span></label>
   <label class="ca-field"><span class="ca-field-label">Max players</span><span class="ca-field-input"><input name="max_players" value="{esc(o.get("max_players", ""))}" placeholder="cluster: {esc(cd.get("max_players", 70))}"></span></label>
@@ -416,8 +414,8 @@ class ServerView:
         args = _val("custom_args")
         values = {
             "name": _val("name"), "session_name": _val("session_name"), "map_name": _val("map_name"),
-            "game_port": _val("game_port"), "rcon_port": _val("rcon_port"), "priority": _val("priority"),
-            "autostart": _val("autostart") == "on", "need_override": _val("need_override"),
+            "game_port": _val("game_port"), "rcon_port": _val("rcon_port"),
+            "need_override": _val("need_override"),
             "max_players": _val("max_players"),
             "battleye": "inherit" if battleye == "inherit" else battleye,
             "custom_args": args if args else None,

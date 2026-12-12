@@ -1,8 +1,9 @@
 """
-``#/lineup``: one board for which maps start automatically, and in what
-order. Two lanes (wapyt Kanban): drag a map between them or up and down.
-Top to bottom, the automatic lane then the other, is every map's priority.
-Each drop is saved at once; a refused save puts the card back.
+``#/cluster/<id>/lineup``: the cluster's lineup, the maps that start
+automatically and in what order. Two lanes (wapyt Kanban): drag a map
+between them or up and down. Only the automatic lane is numbered (its
+priority); maps started by hand have none. Each drop is saved at once;
+a refused save puts the card back.
 """
 from __future__ import annotations
 
@@ -11,30 +12,29 @@ import js
 from wapyt import Kanban, KanbanColumn, KanbanConfig, message
 
 from services.fmt import gib, phase_label
-from services.host_api import HostApi
-from ui.common import Listeners, closest, failed, spawn, toast
+from services.cluster_api import ClusterApi
+from ui.common import Listeners, closest, esc, failed, spawn, toast
 
 AUTO, MANUAL = "auto", "manual"
 
 _CARD = """<div class="ca-lane-card">
   <div class="ca-lane-top"><span class="ca-lane-rank">{rank}</span><b>{title}</b>
     <span class="ca-badge" data-kind="{phaseKind}">{phaseText}</span></div>
-  <div class="ca-sub">{clusterText}Needs {needText} running · {startText} to start</div>
+  <div class="ca-sub">Needs {needText} running · {startText} to start</div>
 </div>"""
 
 
-def _card(m: dict, many_clusters: bool) -> dict:
+def _card(m: dict, rank: int = 0) -> dict:
     label, kind = phase_label(m["phase"])
-    return {"id": m["id"], "title": m["name"], "rank": str(m["priority"]),
+    return {"id": m["id"], "title": m["name"], "rank": str(rank) if rank else "–",
             "phaseText": label, "phaseKind": kind,
-            "clusterText": f"{m['cluster_name']} · " if many_clusters else "",
-            "needText": gib(m["need"]), "startText": gib(m["need_start"]),
-            "need": m["need"], "name": m["name"]}
+            "needText": gib(m["need"]), "startText": gib(m["need_start"])}
 
 
-class LineupView:
-    def __init__(self, container) -> None:
+class LineupTab:
+    def __init__(self, container, cluster_id: str) -> None:
         self.el = container
+        self.cluster_id = cluster_id
         self.listeners = Listeners()
         self.board = None
         self.data: dict = {}
@@ -42,18 +42,17 @@ class LineupView:
 
     def mount(self) -> None:
         self.el.innerHTML = """
-<div class="ca-page" id="ca-lineup">
-  <div class="ca-page-head"><a class="ca-back" href="#/">←</a><h1>Lineup</h1></div>
+<div id="ca-lineup">
   <section class="ca-card">
-    <div class="ca-sub">Drag maps between the lanes, and up or down to set their order. The top map is the most
-      important: <b>after a reboot or an app restart</b>, the maps in <b>Start automatically</b> that were running
-      come back in this order, one at a time, and when memory runs short the map lowest on the board is stopped
-      first. A map you stopped on purpose stays stopped. Changes are saved as you drop them.</div>
+    <div class="ca-sub">The lineup is this cluster's main maps, in order. Drag a map into <b>Start automatically</b>
+      to add it, and up or down to set its place: <b>after a reboot or an app restart</b>, lineup maps that were
+      running come back in this order, one at a time, and when memory runs short maps outside the lineup are
+      stopped first, then the lineup from the bottom up. Maps started by hand are not numbered. A map you stopped
+      on purpose stays stopped. Changes are saved as you drop them.</div>
     <div class="ca-lineup-fit" id="ca-lineup-fit"></div>
-    <div class="ca-note" id="ca-lineup-stale" hidden>The numbers are the maps' current priorities, and they do not
-      follow the board yet (top to bottom, automatic lane first).
-      <button class="ca-btn" data-act="save_order"><span class="mdi mdi-sort-numeric-ascending"></span>
-      Save this order</button></div>
+    <div class="ca-note" id="ca-lineup-stale" hidden>These maps' saved order has gaps or ties from before the
+      lineup. <button class="ca-btn" data-act="save_order"><span class="mdi mdi-sort-numeric-ascending"></span>
+      Save the order shown</button></div>
     <div class="ca-actions"><button class="ca-btn ca-primary" data-act="start_lineup">
       <span class="mdi mdi-play-box-multiple-outline"></span> Start them now</button></div>
   </section>
@@ -72,22 +71,21 @@ class LineupView:
             self.board = None
 
     async def load(self) -> None:
-        d = await HostApi().lineup_async()
+        d = await ClusterApi().lineup_async(self.cluster_id)
         if failed(d, "load the lineup"):
             return
         self.data = d
         box = js.document.getElementById("ca-lineup-board")
         if not box:
             return
-        many = d.get("clusters", 1) > 1
-        auto = [_card(m, many) for m in d["maps"] if m["autostart"]]
-        manual = [_card(m, many) for m in d["maps"] if not m["autostart"]]
+        auto = [_card(m, i) for i, m in enumerate((m for m in d["maps"] if m["autostart"]), start=1)]
+        manual = [_card(m) for m in d["maps"] if not m["autostart"]]
         if not d["maps"]:
-            box.innerHTML = '<div class="ca-card ca-empty">No maps yet.</div>'
+            box.innerHTML = '<div class="ca-card ca-empty">No maps in this cluster yet.</div>'
             return
         box.innerHTML = ""
         self.board = Kanban(KanbanConfig(
-            columns=[KanbanColumn(AUTO, "Start automatically", items=auto),
+            columns=[KanbanColumn(AUTO, "Start automatically (the lineup)", items=auto),
                      KanbanColumn(MANUAL, "Start by hand", items=manual)],
             template=_CARD, add_card=False, reorderable_columns=False, column_width=420,
             empty_text="Drop maps here", label="Map lineup",
@@ -104,11 +102,15 @@ class LineupView:
 
     def _show_stale(self) -> None:
         note = js.document.getElementById("ca-lineup-stale")
-        if not note or self.board is None:
-            return
+        if note:
+            note.hidden = bool(self.data.get("tidy", True))
+
+    def _renumber(self) -> None:
         auto, manual = self._lanes()
-        ranks = {m["id"]: m["priority"] for m in self.data.get("maps", [])}
-        note.hidden = [ranks.get(i) for i in auto + manual] == list(range(1, len(auto) + len(manual) + 1))
+        for i, sid in enumerate(auto, start=1):
+            self.board.update_card(sid, {"rank": str(i)})
+        for sid in manual:
+            self.board.update_card(sid, {"rank": "–"})
 
     async def _on_move(self, e: dict) -> None:
         if not await self._save():
@@ -116,16 +118,14 @@ class LineupView:
 
     async def _save(self) -> bool:
         auto, manual = self._lanes()
-        result = await HostApi().set_lineup_async(auto, manual)
+        result = await ClusterApi().set_lineup_async(self.cluster_id, auto, manual)
         if failed(result, "save the lineup"):
             return False
         self.data = result
-        ranks = {m["id"]: m["priority"] for m in result["maps"]}
-        for sid, rank in ranks.items():
-            try:
-                self.board.update_card(sid, {"rank": str(rank)})
-            except Exception:  # noqa: BLE001 - a card that is gone
-                pass
+        try:
+            self._renumber()
+        except Exception:  # noqa: BLE001 - a card that is gone; the next load fixes it
+            pass
         self._show_fit()
         self._show_stale()
         if result.get("changed"):
@@ -141,9 +141,9 @@ class LineupView:
         need = sum(by_id[i]["need"] for i in auto if i in by_id)
         budget, most = self.data.get("budget") or 0, self.data.get("max_running") or 0
         if not auto:
-            box.innerHTML = "No map starts automatically."
+            box.innerHTML = "The lineup is empty: no map in this cluster starts on its own."
             return
-        line = (f"<b>{len(auto)}</b> map{'s' if len(auto) != 1 else ''} start automatically, needing about "
+        line = (f"<b>{len(auto)}</b> map{'s' if len(auto) != 1 else ''} in the lineup, needing about "
                 f"<b>{gib(need)}</b> together once running, of a {gib(budget)} budget"
                 + (f" and at most {most} maps at once." if most else "."))
         over = []
@@ -154,6 +154,10 @@ class LineupView:
         if over:
             line += (f' <span class="ca-warn">That is {" and ".join(over)}: they cannot all run together, so the '
                      "lowest ones wait for room and give up after the wait limit.</span>")
+        others = self.data.get("other_clusters") or []
+        if others:
+            line += (" Other clusters' lineups share the same memory: "
+                     + ", ".join(f"{esc(o['cluster'])} ({o['maps']})" for o in others) + ".")
         box.innerHTML = line
 
     # -- start them now -----------------------------------------------------------
@@ -170,11 +174,11 @@ class LineupView:
 
     async def _start(self) -> None:
         if not await message.confirm(
-                "Queue a start for every map in Start automatically that is stopped, top first?\n\n"
+                "Queue a start for every map in this cluster's lineup that is stopped, top first?\n\n"
                 "Each one waits its turn, checks memory, starts fully and settles before the next.",
                 title="Start them now", ok_text="Queue them"):
             return
-        result = await HostApi().start_lineup_async()
+        result = await ClusterApi().start_lineup_async(self.cluster_id)
         if not failed(result, "queue the starts"):
             toast(f"Queued: {', '.join(result['queued']) or 'nothing (they are all running)'}.", kind="success")
 

@@ -12,8 +12,10 @@ from wapyt import message
 from services.fmt import duration, gib, phase_label
 from services.host_api import HostApi
 from services.jobs_api import JobsApi
+from services.cluster_api import ClusterApi
 from services.server_api import ServerApi
-from ui.common import Listeners, attr, closest, esc, failed, map_colour, spawn, toast, version_html
+from ui.common import (Listeners, attr, closest, esc, failed, lineup_text, map_colour, spawn, toast,
+                       version_html)
 
 REFRESH_MS = 3000
 
@@ -191,10 +193,17 @@ class DashboardView:
         behind = " ca-primary" if any((s.get("flags") or {}).get("update_available") for s in c["servers"]) else ""
         stop_all = (f'<button class="ca-btn ca-danger" data-act="stop_cluster" data-cluster="{esc(c["id"])}">'
                     '<span class="mdi mdi-stop-circle-outline"></span> Stop all</button> ') if active else ""
-        buttons = (f'<button class="ca-btn" data-act="start_cluster" data-cluster="{esc(c["id"])}">'
+        in_lineup = [s for s in c["servers"] if (s.get("flags") or {}).get("autostart")]
+        start_lineup = (f'<button class="ca-btn ca-primary" data-act="start_lineup" data-cluster="{esc(c["id"])}"'
+                        f' title="{len(in_lineup)} map(s), in lineup order">'
+                        '<span class="mdi mdi-play-box-multiple-outline"></span> Start lineup</button> ') if in_lineup else ""
+        buttons = (start_lineup +
+                   f'<button class="ca-btn" data-act="start_cluster" data-cluster="{esc(c["id"])}">'
                    '<span class="mdi mdi-play-box-multiple-outline"></span> Start all</button> ' + stop_all +
                    f'<button class="ca-btn{behind}" data-act="update_cluster" data-cluster="{esc(c["id"])}">'
-                   '<span class="mdi mdi-update"></span> Update all</button>') if c["servers"] else ""
+                   '<span class="mdi mdi-update"></span> Update all</button> '
+                   f'<a class="ca-btn" href="#/cluster/{esc(c["id"])}/lineup">'
+                   '<span class="mdi mdi-format-list-numbered"></span> Lineup</a>') if c["servers"] else ""
         grid = ("".join(groups) if c["servers"] else
                 f'<div class="ca-card ca-empty">No maps yet. <a href="#/cluster/{esc(c["id"])}/add">'
                 "Add the first map</a>.</div>")
@@ -252,7 +261,7 @@ class DashboardView:
         if flags.get("update_available"):
             chips.append('<span class="ca-chip ca-chip-warn">update available</span>')
         if flags.get("autostart"):
-            chips.append('<span class="ca-chip">autostart</span>')
+            chips.append(f'<span class="ca-chip" title="Starts again after a reboot, in this order">lineup #{s["priority"]}</span>')
         held = (f'<div class="ca-refusal"><span class="mdi mdi-pause-octagon-outline"></span> {esc(flags["held"])}</div>'
                 if flags.get("held") else "")
         preview = ""
@@ -332,7 +341,7 @@ class DashboardView:
   </div>
   <div class="ca-sub">{uptime.lstrip(" ·")}</div>
   <details class="ca-more ca-sub"><summary>Details</summary>{esc(s["map"])} · port {s["game_port"]} · RCON {s["rcon_port"]}
-    · priority {s["priority"]} · container {esc(s["container"])}</details>
+    · {lineup_text({"autostart": flags.get("autostart"), "priority": s["priority"]})} · container {esc(s["container"])}</details>
   <div class="ca-chips">{''.join(chips)}</div>
   {who}
   {held}
@@ -353,6 +362,8 @@ class DashboardView:
             spawn(self._cancel_queue(), "cancel queue")
         elif act == "start_cluster":
             spawn(self._start_cluster(attr(btn, "data-cluster")), "start cluster")
+        elif act == "start_lineup":
+            spawn(self._start_lineup(attr(btn, "data-cluster")), "start lineup")
         elif act == "update_cluster":
             spawn(self._update_cluster(attr(btn, "data-cluster")), "update cluster")
         elif act == "stop_cluster":
@@ -415,6 +426,17 @@ class DashboardView:
         result = await ServerApi().start_cluster_async(cluster_id)
         if not failed(result, "queue the starts"):
             toast(f"Queued: {', '.join(result['queued']) or 'nothing (all running)'}.", kind="success")
+        await self.refresh()
+
+    async def _start_lineup(self, cluster_id: str) -> None:
+        if not await message.confirm(
+                "Queue a start for every stopped map in this cluster's lineup, in lineup order?\n\n"
+                "Each one waits its turn, checks memory, starts fully and is measured before the next.",
+                title="Start lineup", ok_text="Queue them"):
+            return
+        result = await ClusterApi().start_lineup_async(cluster_id)
+        if not failed(result, "queue the starts"):
+            toast(f"Queued: {', '.join(result['queued']) or 'nothing (they are all running)'}.", kind="success")
         await self.refresh()
 
     async def _stop_cluster(self, cluster_id: str) -> None:

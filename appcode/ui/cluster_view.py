@@ -4,6 +4,7 @@ A cluster's page, in tabs:
 * ``#/cluster/<id>``           Maps & basics: its maps, name, players, passwords
 * ``#/cluster/<id>/settings``  Game settings: sliders, switches, presets
 * ``#/cluster/<id>/mods``      Mods: in load order, with names
+* ``#/cluster/<id>/lineup``    Lineup: which maps start automatically, in order
 """
 from __future__ import annotations
 
@@ -14,13 +15,15 @@ from wapyt import message
 from services.cluster_api import ClusterApi
 from ui.add_map import AddMapView
 from ui.backups_tab import BackupsTab
-from ui.common import Listeners, closest, esc, failed, spawn, toast
+from ui.common import Listeners, closest, esc, failed, lineup_text, spawn, toast
 from ui.game_settings import GameSettingsTab
+from ui.lineup import LineupTab
 from ui.mods_tab import ModsTab
 
 GiB = 1024 ** 3
 
-TABS = (("", "Maps & basics", "mdi-map-outline"), ("settings", "Game settings", "mdi-tune"),
+TABS = (("", "Maps & basics", "mdi-map-outline"), ("lineup", "Lineup", "mdi-format-list-numbered"),
+        ("settings", "Game settings", "mdi-tune"),
         ("mods", "Mods", "mdi-puzzle-outline"), ("backups", "Backups & schedules", "mdi-backup-restore"))
 
 
@@ -33,7 +36,7 @@ class ClusterView:
     def __init__(self, container, cluster_id: str, tab: str = "") -> None:
         self.el = container
         self.cluster_id = cluster_id
-        self.tab = tab if tab in ("settings", "mods", "backups", "add") else ""
+        self.tab = tab if tab in ("lineup", "settings", "mods", "backups", "add") else ""
         self.listeners = Listeners()
         self.child = None
         self.name = ""
@@ -50,7 +53,10 @@ class ClusterView:
             f'<nav class="ca-tabs">{tabs}</nav><div id="ca-cluster-body"><div class="ca-empty">Loading…</div></div></div>')
         spawn(self._head(), "cluster head")
         body = js.document.getElementById("ca-cluster-body")
-        if self.tab == "settings":
+        if self.tab == "lineup":
+            self.child = LineupTab(body, self.cluster_id)
+            self.child.mount()
+        elif self.tab == "settings":
             self.child = GameSettingsTab(body, self.cluster_id)
             self.child.mount()
         elif self.tab == "mods":
@@ -92,7 +98,7 @@ class ClusterView:
         cap = round(c["memory_cap"] / GiB, 1) if c.get("memory_cap") else ""
         maps = "".join(
             f'<a class="ca-mapcard" href="#/map/{esc(s["id"])}"><b>{esc(s["name"])}</b>'
-            f'<span class="ca-sub">priority {s["priority"]} · '
+            f'<span class="ca-sub">{lineup_text(s)} · '
             f'{"its own settings for " + esc(", ".join(k for k in s["overrides"])) if s["overrides"] else "uses the cluster settings"}'
             f"</span></a>" for s in result["servers"]) or '<div class="ca-empty">No maps yet.</div>'
         self.name = c["name"]

@@ -120,6 +120,11 @@ class Listeners:
         self._items = []
 
 
+def lineup_text(s: dict) -> str:
+    """Where a map stands in its cluster's lineup, in words (``s`` has autostart and priority)."""
+    return f"lineup #{s['priority']}" if s.get("autostart") else "not in the lineup"
+
+
 def version_html(version, build) -> str:
     """ "101.19 (build 27334769)": ARK's version once known, else just the Steam build."""
     if not build:
