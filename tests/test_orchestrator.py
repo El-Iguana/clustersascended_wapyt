@@ -278,8 +278,9 @@ def test_autostart_brings_back_what_should_run(cluster_env):
 
 
 def test_update_backs_up_boots_with_update_server_and_restores(cluster_env, tmp_path, monkeypatch):
-    from engine import backups, steam, supervisor
+    from engine import backups, lifecycle, steam, supervisor
 
+    monkeypatch.setattr(lifecycle, "update_donor", lambda server, latest: None)    # the download path
     made = []
     monkeypatch.setattr(backups, "create", lambda s, c, kind, log, note="": made.append(kind) or {})
     builds = iter(["100", "200"])    # installed before the update; after the pass
@@ -400,9 +401,11 @@ def test_an_unsaved_stop_keeps_the_long_grace(cluster_env):
     assert "DoExit" not in cluster_env["rcons"]["lc"].commands
 
 
-def _cluster_update_env(cluster_env, monkeypatch):
+def _cluster_update_env(cluster_env, monkeypatch, donors: bool = False):
     from engine import backups, lifecycle, steam, supervisor
 
+    if not donors:
+        monkeypatch.setattr(lifecycle, "update_donor", lambda server, latest: None)
     monkeypatch.setattr(backups, "create", lambda s, c, kind, log, note="", keep=None: {})
     monkeypatch.setattr(steam, "latest_build", lambda force=False: ("200", ""))
     updated: set[str] = set()
@@ -418,6 +421,13 @@ def _cluster_update_env(cluster_env, monkeypatch):
             updated.add(server_id)
         return real_start(server_id, log, **kw)
     monkeypatch.setattr(lifecycle, "start", start_marking)
+    copies = []
+
+    def fake_sync(src, dst, log, job_id=None):     # a copy brings the target to the donor's build
+        copies.append((src.rsplit("/", 1)[-1], dst.rsplit("/", 1)[-1]))
+        updated.add(dst.rsplit("/", 1)[-1])
+    monkeypatch.setattr(lifecycle, "sync_install", fake_sync)
+    return copies
 
 
 def test_update_cluster_stops_everything_updates_each_then_restarts_what_ran(cluster_env, monkeypatch):
@@ -533,3 +543,70 @@ def test_stop_all_stops_running_maps_and_drops_queued_starts(cluster_env):
     for j in stops:
         assert wait_job(j["id"], timeout=30)["state"] == "done", log_of(j["id"])
     assert "SaveWorld" in cluster_env["rcons"]["lc"].commands
+
+
+# -- updates copied from a map already on the latest build ------------------------------
+
+def test_update_cluster_copies_from_a_map_already_updated(cluster_env, monkeypatch):
+    from engine import supervisor
+
+    copies = _cluster_update_env(cluster_env, monkeypatch, donors=True)   # GEN is on 200 already
+    j = wait_job(supervisor.enqueue_update_cluster("main")["job"]["id"], timeout=60)
+    assert j["state"] == "done", log_of(j["id"])
+    assert copies == [("gen", "lc"), ("lc", "ast")]          # LC, once updated, is as good a donor
+    ops = [(c[0], c[-1]) for c in cluster_env["calls"]() if c[0] in ("start", "stop")]
+    # No update-pass boots: both stopped, then both started again.
+    assert set(ops[2:4]) == {("stop", "asa-lc"), ("stop", "asa-ast")}
+    assert ops[4:] == [("start", "asa-lc"), ("start", "asa-ast")]
+    assert "Running again: LC, AST." in j["summary"]
+    assert "copied from GEN" in log_of(j["id"])
+
+
+def test_the_first_map_downloads_then_the_rest_copy_from_it(cluster_env, monkeypatch):
+    from engine import lifecycle, supervisor
+
+    copies = _cluster_update_env(cluster_env, monkeypatch, donors=True)
+    real = lifecycle.update_donor
+    monkeypatch.setattr(lifecycle, "update_donor",       # GEN is not a donor (another cluster's, say)
+                        lambda server, latest: (lambda d: None if d and d.id == "gen" else d)(real(server, latest)))
+    j = wait_job(supervisor.enqueue_update_cluster("main")["job"]["id"], timeout=60)
+    assert j["state"] == "done", log_of(j["id"])
+    assert copies == [("lc", "ast")]
+    ops = [(c[0], c[-1]) for c in cluster_env["calls"]() if c[0] in ("start", "stop")]
+    assert ops[4:] == [("start", "asa-lc"), ("stop", "asa-lc"), ("start", "asa-lc"), ("start", "asa-ast")]
+
+
+def test_a_failed_copy_falls_back_to_downloading(cluster_env, monkeypatch):
+    from engine import lifecycle, supervisor
+
+    _cluster_update_env(cluster_env, monkeypatch, donors=True)
+
+    def broken(src, dst, log, job_id=None):
+        raise RuntimeError("rsync failed (23): disk full")
+    monkeypatch.setattr(lifecycle, "sync_install", broken)
+    j = wait_job(supervisor.enqueue("update", "lc", params={"force": False})["job"]["id"], timeout=60)
+    assert j["state"] == "done", log_of(j["id"])
+    log = log_of(j["id"])
+    assert "Copying from GEN failed (rsync failed (23): disk full)" in log
+    assert "Build after the update pass: 200" in log
+
+
+def test_update_donor_prefers_its_cluster_and_skips_busy_or_shared_installs(cluster_env, monkeypatch, tmp_path):
+    from engine import lifecycle, models, steam, store
+
+    monkeypatch.setattr(steam, "installed_build", lambda d: "200" if not d.endswith("lc") else "100")
+    lc = store.server("lc")
+    assert lifecycle.update_donor(lc, "200").id in ("ast", "gen")
+    store.save_cluster(models.Cluster("other", "Other", "othercluster", str(tmp_path / "C2"), str(tmp_path / "o")))
+    (tmp_path / "far").mkdir()
+    store.save_server(models.Server("far", "other", "FAR", "far_WP", "far", "asa-far", 7790, 27999,
+                                    str(tmp_path / "far"), str(tmp_path / "far-saved"), priority=1))
+    assert lifecycle.update_donor(lc, "200").cluster == "main"
+    for sid in ("ast", "gen"):
+        store.add_job("lifecycle", "update", sid, {}, "admin", state="running")
+    assert lifecycle.update_donor(lc, "200").id == "far"
+    shared = store.server("far")
+    shared.install_dir = lc.install_dir
+    store.save_server(shared)
+    assert lifecycle.update_donor(lc, "200") is None
+    assert lifecycle.update_donor(lc, None) is None
