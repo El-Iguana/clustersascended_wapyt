@@ -857,10 +857,13 @@ def update(server_id: str, log, force: bool = False, make_room: bool = False, jo
     if info is not None and not is_managed(info):
         raise RuntimeError(f"Adopt {server.name} first: updates need a container the app owns.")
     was_running = bool(((info or {}).get("State") or {}).get("Running"))
+    donor = update_donor(server, latest) if latest else None
+    if donor:
+        log(f"{donor.name} already has build {latest}: its game files will be copied (no download, no update boot).")
     victims: list[str] = []
     if was_running:
         stop(server_id, log, reason="update")
-    else:
+    elif donor is None:
         decision = admission.admit(state.snapshot(), "start", server_id)
         if not decision.ok and make_room and decision.victims:
             # Otherwise the update boot waits for memory like any start.
@@ -873,10 +876,21 @@ def update(server_id: str, log, force: bool = False, make_room: bool = False, jo
     try:
         set_stage((job or {}).get("id"), "backing_up", "Backing up the world before the update")
         backups.create(server, cluster, "pre-update", log)
-        start(server_id, log, check="update", timeout_s=settings.update_timeout_s, update_pass=True, job=job)
+        copied = False
+        if donor:
+            try:
+                copy_update(server, donor, latest, log, job)
+                copied = True
+            except Aborted:
+                raise
+            except Exception as exc:  # noqa: BLE001 - fall back to downloading it
+                log(f"Copying from {donor.name} failed ({exc}). Updating it the usual way instead.")
+        if not copied:
+            start(server_id, log, check="update", timeout_s=settings.update_timeout_s, update_pass=True, job=job)
+            after = steam.installed_build(server.install_dir)
+            log(f"Build after the update pass: {after or '?'}.")
+            stop(server_id, log, reason="update pass done")
         after = steam.installed_build(server.install_dir)
-        log(f"Build after the update pass: {after or '?'}.")
-        stop(server_id, log, reason="update pass done")
         if latest and after != latest:
             raise RuntimeError(f"Expected build {latest}, found {after}.")
         if was_running:
@@ -891,6 +905,86 @@ def update(server_id: str, log, force: bool = False, make_room: bool = False, jo
             except Exception as exc:  # noqa: BLE001 - report, keep restoring the others
                 log(f"Could not bring {other.name} back: {exc}")
     return f"{server.name} updated to build {latest or after}."
+
+
+# Per-map things inside a game install: never copied over, never deleted.
+# Found by comparing installs on the same build (2026-12-12).
+COPY_EXCLUDES = (
+    "/.pok-manager/",                                   # POK: update notices, staged downloads
+    "/instance_flags/", "/update_coordination/",        # POK: per-install markers
+    "/ShooterGame/Saved/",                              # worlds (normally mounted elsewhere)
+    "/ShooterGame/Binaries/Win64/ShooterGame/Mods/",    # this map's mods
+    "/ShooterGame/Binaries/Win64/ShooterGame/ModsUserData/",
+    "/ShooterGame/Binaries/Win64/GameAnalytics/",
+    "/ShooterGame/.sentry-native/",                     # crash reports
+    "/Engine/Saved/",                                   # runtime config (DebugConsole.ini)
+    "/Engine/Programs/CrashReportClient/Saved/",
+)
+# A donor with one of these running may be half-written.
+_DONOR_BUSY = frozenset({"update", "update_cluster", "add_map", "restore", "remove_map"})
+
+
+def update_donor(server, latest: str):
+    """
+    Another map whose install is already on ``latest``, to copy the update
+    from: one in the same cluster first, then a stopped one. None if there is none.
+    """
+    from engine.supervisor import ACTIVE
+
+    if not latest:
+        return None
+    busy = {j["server"] for j in store.jobs(limit=200, states=ACTIVE) if j["kind"] in _DONOR_BUSY}
+    mine = Path(server.install_dir).resolve()
+    seen, found = set(), []
+    for s in store.servers():
+        d = Path(s.install_dir).resolve()
+        if s.id == server.id or d == mine or d in seen or s.id in busy or not d.is_dir():
+            continue
+        seen.add(d)
+        if steam.installed_build(s.install_dir) == latest:
+            found.append(s)
+    found.sort(key=lambda s: (s.cluster != server.cluster, state.phase(s.id) not in ("stopped", "absent")))
+    return found[0] if found else None
+
+
+def copy_update(server, donor, latest: str, log, job: dict | None = None) -> None:
+    """Bring ``server``'s install to ``latest`` by copying the changed game files from ``donor``'s."""
+    job_id = (job or {}).get("id")
+    set_stage(job_id, "copying", f"Copying build {latest} from {donor.name}")
+    log(f"Copying the game files from {donor.name} ({donor.install_dir}); mods and per-map files are kept.")
+    sync_install(donor.install_dir, server.install_dir, log, job_id)
+    after = steam.installed_build(server.install_dir)
+    if after != latest:
+        raise RuntimeError(f"after the copy it reports build {after or '?'}, not {latest}")
+    log(f"{server.name} is on build {after} (copied from {donor.name}).")
+
+
+def sync_install(src: str, dst: str, log, job_id=None) -> None:
+    """rsync one game install onto another (in podman's user namespace, keeping owners)."""
+    import subprocess
+
+    # --checksum: installs downloaded at different times differ in every file's
+    # mtime, so the quick check would rewrite ~15 GB; by content a patch is
+    # usually a handful of files. Reading both costs about a minute.
+    argv = [podman.binary(), "unshare", "rsync", "-a", "--checksum", "--delete", "--stats",
+            *(f"--exclude={e}" for e in COPY_EXCLUDES), f"{src.rstrip('/')}/", f"{dst.rstrip('/')}/"]
+    proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        while proc.poll() is None:
+            if cancel_requested(job_id):
+                proc.kill()
+                raise Aborted("Cancelled while copying the update.")
+            time.sleep(1)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+    out, err = proc.communicate()
+    if proc.returncode != 0:
+        raise RuntimeError(f"rsync failed ({proc.returncode}): {(err or out).strip()[:300]}")
+    for line in out.splitlines():
+        if line.startswith(("Number of regular files transferred", "Total transferred file size",
+                            "Number of deleted files")):
+            log(line.strip())
 
 
 def update_cluster(cluster_id: str, log, job: dict | None = None, warn: list | None = None,
