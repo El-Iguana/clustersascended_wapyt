@@ -103,6 +103,22 @@ def exec_(name: str, argv: list[str], timeout: float = 30) -> int:
     return run(["exec", name, *argv], timeout=timeout, check=False).returncode
 
 
+# Still has a live process. While `podman stop` waits out its grace the
+# container is "stopping" with State.Running false (checked on podman 4.9).
+ALIVE = frozenset({"running", "stopping", "paused"})
+
+
+def alive(info: Optional[dict]) -> bool:
+    st = (info or {}).get("State") or {}
+    return bool(st.get("Running")) or str(st.get("Status") or "").lower() in ALIVE
+
+
+def kill_pid(pid: int) -> str:
+    """SIGKILL a container's main process from inside podman's user namespace."""
+    cp = run(["unshare", "kill", "-9", str(int(pid))], timeout=30, check=False)
+    return cp.stderr or ""
+
+
 def kill(name: str) -> str:
     """SIGKILL now: no save, no grace. Returns stderr."""
     cp = run(["kill", name], timeout=60, check=False)
