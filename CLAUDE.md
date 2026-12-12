@@ -294,3 +294,12 @@ three timeouts mark podman degraded).
 5. ✅ Schedules (restarts with warnings, backups, auto-update with restart afterwards), ✅ memory history
    charts (2026-11-19).
 
+
+## Lineup (2026-12-12)
+
+- `#/lineup` (`ui/lineup.py`, wapyt Kanban → `HostApi.lineup / set_lineup / start_lineup` → `engine/lineup.py`):
+  two lanes, "Start automatically" (autostart on) and "Start by hand". Top to bottom, automatic lane first,
+  is every map's host-wide priority: each drop saves and renumbers all maps 1..N (`lineup.apply` refuses a
+  board missing a map or naming one twice). Autostart keeps its meaning: after a reboot/app restart only lane
+  maps that were running come back. "Start them now" queues the stopped lane maps, top first.
+- Existing priorities can tie or skip numbers; the page says so ("Save this order") until a drop renumbers.
