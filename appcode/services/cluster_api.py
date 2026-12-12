@@ -35,6 +35,36 @@ class ClusterApi:
         except clusters.Invalid as exc:
             return {"ok": False, "error": str(exc)}
 
+    def lineup(self, cluster_id: str) -> dict:
+        """The cluster's maps for its Lineup board: automatic ones in order, then the rest."""
+        from engine import lineup
+
+        try:
+            return {"ok": True, **lineup.overview(str(cluster_id))}
+        except lineup.Invalid as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def set_lineup(self, cluster_id: str, auto: list, manual: list) -> dict:
+        """Save the board: the automatic maps in order (1..k), the rest unranked."""
+        from engine import lineup, store
+        from services.auth import actor
+
+        cid = str(cluster_id)
+        try:
+            changed = lineup.apply(cid, list(auto or []), list(manual or []))
+            if changed:
+                store.audit(actor(self._user), "lineup", cid, {"auto": list(auto or []), "manual": list(manual or [])})
+            return {"ok": True, "changed": changed, **lineup.overview(cid)}
+        except lineup.Invalid as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def start_lineup(self, cluster_id: str) -> dict:
+        """Queue starts for the cluster's automatic maps that are stopped, in lineup order."""
+        from engine import lineup
+        from services.auth import actor
+
+        return lineup.start_auto(str(cluster_id), requested_by=actor(self._user))
+
     def detail(self, cluster_id: str) -> dict:
         from engine import views
 

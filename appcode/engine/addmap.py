@@ -19,6 +19,7 @@ import threading
 import time
 from pathlib import Path
 
+from engine.lineup import UNRANKED
 from engine import podman, state, steam, store
 from engine.models import COMMITTED, Server  # noqa: F401
 from services.ark_maps import display_name, folder_name
@@ -117,7 +118,7 @@ def suggest(cluster_id: str) -> dict:
     usage = shutil.disk_usage(c.root_dir)
     return {"cluster": {"id": c.id, "name": c.name, "root_dir": c.root_dir},
             "session": session, "game_port": game, "rcon_port": rcon_port,
-            "priority": max([s.priority for s in mine] or [0]) + 1,
+            "priority": UNRANKED,
             "taken_maps": sorted({s.map_name for s in mine}), "sources": sources,
             "disk_free": usage.free, "busy": busy_maps(), "why": must_stop_first(),
             "latest_build": steam.cached_latest()[0]}
@@ -177,7 +178,7 @@ def plan(cluster_id: str, values: dict) -> dict:
             "game_port": game_port, "rcon_port": rcon_port, "install": str(install), "saved": str(saved),
             "source": src.id if src else "download", "source_path": src.install_dir if src else "",
             "source_bytes": need - SPARE_BYTES,
-            "priority": max([s.priority for s in store.servers(c.id)] or [0]) + 1,
+            "priority": UNRANKED,
             "start_after": bool(values.get("start_after"))}
 
 

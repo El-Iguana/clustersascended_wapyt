@@ -295,11 +295,15 @@ three timeouts mark podman degraded).
    charts (2026-11-19).
 
 
-## Lineup (2026-12-12)
+## Lineup (2026-12-12, per cluster)
 
-- `#/lineup` (`ui/lineup.py`, wapyt Kanban → `HostApi.lineup / set_lineup / start_lineup` → `engine/lineup.py`):
-  two lanes, "Start automatically" (autostart on) and "Start by hand". Top to bottom, automatic lane first,
-  is every map's host-wide priority: each drop saves and renumbers all maps 1..N (`lineup.apply` refuses a
-  board missing a map or naming one twice). Autostart keeps its meaning: after a reboot/app restart only lane
-  maps that were running come back. "Start them now" queues the stopped lane maps, top first.
-- Existing priorities can tie or skip numbers; the page says so ("Save this order") until a drop renumbers.
+- A cluster's lineup is its main maps: `#/cluster/<id>/lineup` (`ui/lineup.py` LineupTab, wapyt Kanban →
+  `ClusterApi.lineup / set_lineup / start_lineup` → `engine/lineup.py`). Lanes "Start automatically (the
+  lineup)" = autostart on, numbered 1..k in order (priority, per cluster), and "Start by hand" = autostart off,
+  priority `lineup.UNRANKED` (99): first to be stopped for room, highest OOM score. Each drop saves.
+- Map settings no longer edit priority/autostart (a pointer to the tab instead). `views.save_server` still
+  accepts them (API) and then `lineup.normalize`s the cluster; so does `remove_map`. New maps are unranked.
+- Autostart keeps its meaning: after a reboot/app restart only lineup maps that were running come back.
+  Dashboard: "Start lineup" per cluster (lineup maps that are stopped, in order) next to "Start all".
+- Priorities from before the lineup can tie or skip; the tab offers "Save the order shown" until tidy.
+- Across clusters priorities compare as-is (each cluster's #1 ties); admission breaks ties by players.

@@ -1,55 +1,72 @@
-"""The lineup board's engine: autostart lane + host-wide priority."""
+"""A cluster's lineup: its automatic maps in order; the rest unranked."""
 from __future__ import annotations
 
 import pytest
 
-from engine import lineup, models, store
+from engine import lineup, models, store, views
+
+U = lineup.UNRANKED
 
 
 @pytest.fixture
 def maps(data_dir, tmp_path):
     store.save_cluster(models.Cluster("main", "Main", "maincluster", str(tmp_path / "C"), str(tmp_path)))
     store.save_cluster(models.Cluster("other", "Other", "othercluster", str(tmp_path / "C2"), str(tmp_path / "o")))
-    for prio, (sid, cluster, auto) in enumerate((("lc", "main", True), ("ast", "main", False),
-                                                  ("gen", "main", False), ("far", "other", True)), start=1):
+    for n, (sid, cluster, prio, auto) in enumerate((("lc", "main", 1, True), ("ast", "main", 2, False),
+                                                     ("ext", "main", 2, True), ("gen", "main", 3, False),
+                                                     ("far", "other", 1, True)), start=1):
         store.save_server(models.Server(sid, cluster, sid.upper(), f"{sid}_WP", sid, f"asa-{sid}",
-                                        7700 + prio, 27000 + prio, str(tmp_path / sid),
+                                        7700 + n, 27000 + n, str(tmp_path / sid),
                                         str(tmp_path / f"{sid}-saved"), priority=prio, autostart=auto))
 
 
-def test_overview_lists_every_map_in_priority_order(maps):
-    d = lineup.overview()
-    assert [m["id"] for m in d["maps"]] == ["lc", "ast", "gen", "far"]
-    assert [m["autostart"] for m in d["maps"]] == [True, False, False, True]
-    assert d["clusters"] == 2 and d["budget"] > 0
-    assert d["maps"][3]["cluster_name"] == "Other"
+def ranks():
+    return {s.id: (s.priority, s.autostart) for s in store.servers()}
 
 
-def test_apply_renumbers_and_sets_autostart(maps):
-    changed = lineup.apply(["gen", "lc"], ["far", "ast"])
-    got = {s.id: (s.priority, s.autostart) for s in store.servers()}
-    assert got == {"gen": (1, True), "lc": (2, True), "far": (3, False), "ast": (4, False)}
-    assert sorted(changed) == ["AST", "FAR", "GEN", "LC"]
-    assert lineup.apply(["gen", "lc"], ["far", "ast"]) == []          # nothing to change
+def test_overview_is_one_cluster_lineup_first(maps):
+    d = lineup.overview("main")
+    assert [m["id"] for m in d["maps"]] == ["lc", "ext", "ast", "gen"]
+    assert d["cluster"]["name"] == "Main" and not d["tidy"]          # ties and ranked hand-started maps
+    assert d["other_clusters"] == [{"cluster": "Other", "maps": 1}]
+    with pytest.raises(lineup.Invalid):
+        lineup.overview("nope")
+
+
+def test_apply_numbers_only_the_lineup_and_leaves_other_clusters(maps):
+    changed = lineup.apply("main", ["ext", "lc"], ["gen", "ast"])
+    assert sorted(changed) == ["AST", "EXT", "GEN", "LC"]
+    assert ranks() == {"ext": (1, True), "lc": (2, True), "ast": (U, False), "gen": (U, False),
+                       "far": (1, True)}
+    assert lineup.tidy("main") and lineup.apply("main", ["ext", "lc"], ["ast", "gen"]) == []
 
 
 def test_apply_refuses_a_stale_or_broken_board(maps):
     with pytest.raises(lineup.Invalid, match="twice"):
-        lineup.apply(["lc", "lc"], ["ast", "gen", "far"])
+        lineup.apply("main", ["lc", "lc"], ["ast", "ext", "gen"])
     with pytest.raises(lineup.Invalid, match="reload"):
-        lineup.apply(["lc"], ["ast", "gen"])                          # FAR missing
+        lineup.apply("main", ["lc"], ["ast", "gen"])                          # EXT missing
     with pytest.raises(lineup.Invalid, match="reload"):
-        lineup.apply(["lc", "ghost"], ["ast", "gen", "far"])
-    assert {s.id: s.priority for s in store.servers()} == {"lc": 1, "ast": 2, "gen": 3, "far": 4}
+        lineup.apply("main", ["lc", "far"], ["ast", "ext", "gen"])            # another cluster's map
+    assert ranks()["ext"] == (2, True)
 
 
-def test_start_auto_queues_the_automatic_maps_top_first(maps, monkeypatch):
+def test_map_settings_join_and_leave_the_lineup_at_the_end(maps):
+    lineup.normalize("main")
+    assert ranks()["lc"] == (1, True) and ranks()["ext"] == (2, True) and ranks()["gen"] == (U, False)
+    views.save_server("gen", {"autostart": True})
+    assert ranks()["gen"] == (3, True)
+    views.save_server("lc", {"autostart": False})
+    assert ranks() == {"lc": (U, False), "ext": (1, True), "gen": (2, True), "ast": (U, False), "far": (1, True)}
+
+
+def test_start_auto_queues_the_cluster_lineup_in_order(maps, monkeypatch):
     from engine import state, supervisor
 
     monkeypatch.setattr(state, "phase", lambda sid: "ready" if sid == "lc" else "stopped")
     calls = []
     monkeypatch.setattr(supervisor, "enqueue",
                         lambda kind, sid, requested_by="admin", params=None: calls.append((kind, sid)) or {"ok": True})
-    lineup.apply(["far", "gen", "lc"], ["ast"])
-    r = lineup.start_auto()
-    assert r["ok"] and calls == [("start", "far"), ("start", "gen")]   # LC already runs; AST is by hand
+    lineup.apply("main", ["gen", "lc", "ext"], ["ast"])
+    r = lineup.start_auto("main")
+    assert r["ok"] and calls == [("start", "gen"), ("start", "ext")]    # LC runs; AST and FAR are not in it

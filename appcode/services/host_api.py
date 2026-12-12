@@ -22,32 +22,6 @@ class HostApi:
 
         return bool(REQUIRE_LOGIN)
 
-    def lineup(self) -> dict:
-        """Every map in priority order, with autostart and memory needs, for the Lineup board."""
-        from engine import lineup
-
-        return {"ok": True, **lineup.overview()}
-
-    def set_lineup(self, auto: list, manual: list) -> dict:
-        """Save the board: the automatic lane, then the rest, most important first."""
-        from engine import lineup, store
-        from services.auth import actor
-
-        try:
-            changed = lineup.apply(list(auto or []), list(manual or []))
-        except lineup.Invalid as exc:
-            return {"ok": False, "error": str(exc)}
-        if changed:
-            store.audit(actor(self._user), "lineup", "", {"auto": list(auto or []), "manual": list(manual or [])})
-        return {"ok": True, "changed": changed, **lineup.overview()}
-
-    def start_lineup(self) -> dict:
-        """Queue starts for the automatic maps that are stopped, most important first."""
-        from engine import lineup
-        from services.auth import actor
-
-        return lineup.start_auto(requested_by=actor(self._user))
-
     def memory_history(self, range_key: str = "24h") -> dict:
         """Every map's memory over time, stacked, with the host's RAM and budget."""
         from engine import history

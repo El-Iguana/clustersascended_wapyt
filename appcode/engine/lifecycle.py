@@ -834,6 +834,8 @@ def remove_map(server_id: str, log, delete_files: bool = False) -> str:
                 targets.append(d)
 
     store.delete_server(server.id)
+    from engine import lineup
+    lineup.normalize(server.cluster)                 # close the gap it leaves in the lineup
     state.forget(server.id)
     log(f"{server.name} is out of the app (its runs, player history and backup list too).")
     if targets:

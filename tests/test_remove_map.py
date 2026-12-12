@@ -35,7 +35,7 @@ def test_remove_keeps_files_by_default(cluster_env, tmp_path):
     assert "asa-gen" not in containers and "asa-gen.compose-old" in containers
     assert (saved / "world.ark").read_text() == "the world"
     assert "gen" not in state._live and "gen" not in state.snapshot().servers
-    assert [s.id for s in store.servers("main")] == ["lc", "ast"]
+    assert sorted(s.id for s in store.servers("main")) == ["ast", "lc"]
 
 
 def test_remove_with_files_spares_shared_folders(cluster_env, tmp_path):

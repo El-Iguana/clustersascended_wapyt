@@ -8,7 +8,7 @@ import re
 import time
 from typing import Optional
 
-from engine import lifecycle, podman, state, steam, store, watchdog
+from engine import lifecycle, lineup, podman, state, steam, store, watchdog
 from engine.models import COMMITTED, GiB, effective
 
 MASK = "••••••"
@@ -91,7 +91,7 @@ def cluster_detail(cluster_id: str) -> Optional[dict]:
     if c is None:
         return None
     return {"cluster": {**c.to_dict(), "defaults": _mask(c.defaults)},
-            "servers": [{"id": s.id, "name": s.name, "priority": s.priority,
+            "servers": [{"id": s.id, "name": s.name, "priority": s.priority, "autostart": s.autostart,
                          "overrides": _mask(s.overrides)} for s in store.servers(c.id)]}
 
 
@@ -224,10 +224,14 @@ def save_server(server_id: str, values: dict) -> dict:
         if not _MAP_NAME.match(m):
             raise Invalid("MAP_NAME is letters, digits and _ (e.g. TheIsland_WP).")
         s.map_name = m
+    lineup_touched = "priority" in values or "autostart" in values
     if "priority" in values:
         s.priority = _int(values["priority"], "Priority", 1, 99)
     if "autostart" in values:
+        was = bool(s.autostart)
         s.autostart = bool(values["autostart"])
+        if s.autostart and not was and "priority" not in values:
+            s.priority = lineup.UNRANKED - 1       # joins the lineup at the end
     if "need_override" in values:
         raw = str(values["need_override"] or "").strip()
         try:
@@ -284,6 +288,8 @@ def save_server(server_id: str, values: dict) -> dict:
             o["mod_ids"] = _mods(values.get("mod_ids") or [])
     s.overrides = o
     store.save_server(s)
+    if lineup_touched:
+        lineup.normalize(s.cluster)
     return {"restart_needed": [s.name] if state.phase(s.id) in COMMITTED else []}
 
 

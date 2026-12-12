@@ -9,7 +9,7 @@ Conventions from the sibling wapyt apps:
 * DOM misses come back as ``JsNull``, which is falsy but not ``None``.
 
 Routes (URL hash): ``#/`` dashboard, ``#/cluster/<id>``, ``#/map/<id>``,
-``#/jobs[/<id>]``, ``#/host``, ``#/memory``, ``#/lineup``, ``#/new-cluster``, ``#/import``.
+``#/jobs[/<id>]``, ``#/host``, ``#/memory``, ``#/new-cluster``, ``#/import``.
 """
 from __future__ import annotations
 
@@ -33,7 +33,6 @@ from ui.import_view import ImportView
 from ui.memory_view import MemoryView
 from ui.new_cluster import NewClusterView
 from ui.jobs import JobsView
-from ui.lineup import LineupView
 from ui.server_view import ServerView
 from ui.themes import apply as apply_theme
 from ui.themes import current as current_theme
@@ -79,7 +78,6 @@ class ClustersAscended(MainWindow):
                 items=[
                     ToolbarText("brand", "Clusters Ascended"),
                     ToolbarButton("dashboard", "Dashboard", "mdi-view-dashboard-outline", group="nav"),
-                    ToolbarButton("lineup", "Lineup", "mdi-format-list-numbered", group="nav"),
                     ToolbarButton("jobs", "Jobs", "mdi-format-list-checks", group="nav"),
                     ToolbarButton("host", "Host rules", "mdi-memory", group="nav"),
                     ToolbarButton("new-cluster", "New cluster", "mdi-plus-box-outline", group="nav"),
@@ -115,7 +113,7 @@ class ClustersAscended(MainWindow):
             spawn(self._logout(), "sign out")
         elif item == "theme":
             self._toggle_themes()
-        elif item in ("dashboard", "lineup", "jobs", "host", "new-cluster", "import"):
+        elif item in ("dashboard", "jobs", "host", "new-cluster", "import"):
             js.window.location.hash = "#/" if item == "dashboard" else f"#/{item}"
 
     # -- the theme picker ------------------------------------------------------
@@ -177,8 +175,6 @@ class ClustersAscended(MainWindow):
             self._view = JobsView(container, job)
         elif page == "host":
             self._view = HostView(container)
-        elif page == "lineup":
-            self._view = LineupView(container)
         elif page == "memory":
             self._view = MemoryView(container)
         elif page == "new-cluster":

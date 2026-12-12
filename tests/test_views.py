@@ -53,9 +53,9 @@ def test_map_ports_must_be_free(two_maps):
         views.save_server("b", {"game_port": "7777"})
     with pytest.raises(views.Invalid, match="must differ"):
         views.save_server("b", {"game_port": "27021"})
-    views.save_server("b", {"game_port": "7797", "need_override": "18.5", "priority": "3"})
+    views.save_server("b", {"game_port": "7797", "need_override": "18.5", "priority": "3", "autostart": True})
     b = store.server("b")
-    assert (b.game_port, b.need_override, b.priority) == (7797, int(18.5 * GiB), 3)
+    assert (b.game_port, b.need_override, b.priority) == (7797, int(18.5 * GiB), 1)   # the lineup is renumbered
 
 
 def test_clear_hold(two_maps):
