@@ -9,7 +9,7 @@ Conventions from the sibling wapyt apps:
 * DOM misses come back as ``JsNull``, which is falsy but not ``None``.
 
 Routes (URL hash): ``#/`` dashboard, ``#/cluster/<id>``, ``#/map/<id>``,
-``#/jobs[/<id>]``, ``#/host``, ``#/memory``, ``#/new-cluster``, ``#/import``.
+``#/jobs[/<id>]``, ``#/host``, ``#/memory``, ``#/lineup``, ``#/new-cluster``, ``#/import``.
 """
 from __future__ import annotations
 
@@ -33,6 +33,7 @@ from ui.import_view import ImportView
 from ui.memory_view import MemoryView
 from ui.new_cluster import NewClusterView
 from ui.jobs import JobsView
+from ui.lineup import LineupView
 from ui.server_view import ServerView
 from ui.themes import apply as apply_theme
 from ui.themes import current as current_theme
@@ -78,6 +79,7 @@ class ClustersAscended(MainWindow):
                 items=[
                     ToolbarText("brand", "Clusters Ascended"),
                     ToolbarButton("dashboard", "Dashboard", "mdi-view-dashboard-outline", group="nav"),
+                    ToolbarButton("lineup", "Lineup", "mdi-format-list-numbered", group="nav"),
                     ToolbarButton("jobs", "Jobs", "mdi-format-list-checks", group="nav"),
                     ToolbarButton("host", "Host rules", "mdi-memory", group="nav"),
                     ToolbarButton("new-cluster", "New cluster", "mdi-plus-box-outline", group="nav"),
@@ -113,7 +115,7 @@ class ClustersAscended(MainWindow):
             spawn(self._logout(), "sign out")
         elif item == "theme":
             self._toggle_themes()
-        elif item in ("dashboard", "jobs", "host", "new-cluster", "import"):
+        elif item in ("dashboard", "lineup", "jobs", "host", "new-cluster", "import"):
             js.window.location.hash = "#/" if item == "dashboard" else f"#/{item}"
 
     # -- the theme picker ------------------------------------------------------
@@ -175,6 +177,8 @@ class ClustersAscended(MainWindow):
             self._view = JobsView(container, job)
         elif page == "host":
             self._view = HostView(container)
+        elif page == "lineup":
+            self._view = LineupView(container)
         elif page == "memory":
             self._view = MemoryView(container)
         elif page == "new-cluster":
@@ -436,6 +440,15 @@ body{background:var(--bg);color:var(--txt);}
 .ca-plain:hover{text-decoration:underline;}
 .ca-chips{display:flex;gap:6px;flex-wrap:wrap;}
 .ca-chips:empty{display:none;}
+.ca-lineup-fit{margin:10px 0 4px;font-size:13.5px;}
+.ca-lineup-board{margin-top:14px;}
+.ca-lineup-board .wapyt-kanban{min-height:320px;}
+.ca-lane-card{display:flex;flex-direction:column;gap:4px;}
+.ca-lane-top{display:flex;align-items:center;gap:8px;}
+.ca-lane-top .ca-badge{margin-left:auto;}
+.ca-lane-rank{min-width:24px;height:24px;border-radius:999px;display:inline-flex;align-items:center;
+  justify-content:center;font-size:12px;font-weight:700;background:var(--accSoft);color:var(--accText);
+  border:1px solid var(--accLine);}
 .ca-chip{font-size:11.5px;padding:2px 9px;border-radius:999px;border:1px solid var(--line2);background:var(--card2);color:var(--txt2);}
 .ca-chip-warn{border-color:var(--warn-line);background:var(--warn-soft);color:var(--warn-txt);}
 .ca-two{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:16px;align-items:start;}
