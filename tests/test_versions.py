@@ -44,3 +44,24 @@ def test_learn_only_from_logs_newer_than_the_install(data_dir, tmp_path):
     os.utime(log, (time.time() + 1, time.time() + 1))
     steam.learn_versions([ran, copied])
     assert store.build_versions() == {"200": "101.19"}
+
+
+def _pending(tmp_path, name, text):
+    install = tmp_path / name
+    (install / ".pok-manager").mkdir(parents=True)
+    (install / ".pok-manager" / "pending_manual_update.env").write_text(text)
+    return str(install)
+
+
+def test_pok_notice_gives_the_newest_build(tmp_path):
+    a = _pending(tmp_path, "a", "INSTALLED_BUILD_ID=27369476\nAVAILABLE_BUILD_ID=27425485\n")
+    b = _pending(tmp_path, "b", "INSTALLED_BUILD_ID=27000000\nAVAILABLE_BUILD_ID=27369476\n")
+    none = str(tmp_path / "no-notice")
+    assert steam.pok_detected_build([a, b, none]) == "27425485"
+    assert steam.pok_detected_build([none]) is None
+
+
+def test_newest_prefers_the_higher_build():
+    assert steam.newest("27369476", "27425485") == "27425485"
+    assert steam.newest("27425485", None) == "27425485"
+    assert steam.newest(None, None) is None

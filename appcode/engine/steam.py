@@ -1,6 +1,9 @@
 """
 ASA builds: the one installed (its SteamCMD app manifest) and the latest
-public one (api.steamcmd.net, cached 5 minutes).
+public one, cached 5 minutes. The latest is the newer of api.steamcmd.net and
+what POK-manager's own update notifier has seen. That third-party API can lag
+Steam by days (2026-12-16: it still said 27369476 while POK had found
+27425485).
 """
 from __future__ import annotations
 
@@ -60,6 +63,43 @@ def installed_build(install_dir: str) -> Optional[str]:
     return m.group(1) if m else None
 
 
+POK_PENDING = Path(".pok-manager") / "pending_manual_update.env"
+
+
+def pok_detected_build(install_dirs) -> Optional[str]:
+    """
+    The newest build POK-manager has reported for these installs. Each running
+    container's update_notice_monitor asks Steam itself (``steamcmd
+    app_info_print``) every hour and, while the install is behind, writes
+    ``<install>/.pok-manager/pending_manual_update.env``. It is one Steam app,
+    so a notice from any map applies to all of them.
+    """
+    best = 0
+    for install_dir in install_dirs:
+        try:
+            text = (Path(install_dir) / POK_PENDING).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        m = re.search(r"^AVAILABLE_BUILD_ID=['\"]?(\d+)", text, re.M)
+        if m:
+            best = max(best, int(m.group(1)))
+    return str(best) if best else None
+
+
+def _pok_build() -> Optional[str]:
+    from engine import store
+
+    try:
+        return pok_detected_build(s.install_dir for s in store.servers())
+    except Exception:  # noqa: BLE001 - no database yet, etc.: then steamcmd.net alone
+        return None
+
+
+def newest(*builds: Optional[str]) -> Optional[str]:
+    found = [b for b in builds if b and b.isdigit()]
+    return max(found, key=int) if found else None
+
+
 def parse_latest(data: dict) -> Optional[str]:
     try:
         return str(data["data"][APP_ID]["depots"]["branches"]["public"]["buildid"])
@@ -106,6 +146,9 @@ def latest_build(force: bool = False) -> tuple[Optional[str], str]:
             error = "Steam's answer had no public build id."
     except Exception as exc:  # noqa: BLE001 - network, JSON
         error = f"Could not ask Steam: {exc}"
+    pok = _pok_build()
+    if pok and newest(build, pok) == pok:
+        build, error = pok, ""
     with _lock:
         _cache.update(at=time.time(), build=build, error=error)
     return build, error
