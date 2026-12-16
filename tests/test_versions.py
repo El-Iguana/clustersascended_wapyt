@@ -65,3 +65,13 @@ def test_newest_prefers_the_higher_build():
     assert steam.newest("27369476", "27425485") == "27425485"
     assert steam.newest("27425485", None) == "27425485"
     assert steam.newest(None, None) is None
+
+
+def test_installed_build_is_a_floor_for_latest(tmp_path):
+    # After an update POK deletes its notice; steamcmd.net may still be stale.
+    updated = tmp_path / "updated"
+    (updated / "steamapps").mkdir(parents=True)
+    (updated / "steamapps" / "appmanifest_2430930.acf").write_text('"AppState" { "buildid" "27425485" }')
+    behind = _pending(tmp_path, "behind", "AVAILABLE_BUILD_ID=27400000\n")
+    assert steam.local_newest_build([str(updated), behind]) == "27425485"
+    assert steam.newest("27369476", steam.local_newest_build([str(updated)])) == "27425485"

@@ -1,7 +1,7 @@
 """
 ASA builds: the one installed (its SteamCMD app manifest) and the latest
-public one, cached 5 minutes. The latest is the newer of api.steamcmd.net and
-what POK-manager's own update notifier has seen. That third-party API can lag
+public one, cached 5 minutes. The latest is the newest of api.steamcmd.net,
+what POK-manager's own update notifier has seen, and any map's installed build. That third-party API can lag
 Steam by days (2026-12-16: it still said 27369476 while POK had found
 27425485).
 """
@@ -86,11 +86,23 @@ def pok_detected_build(install_dirs) -> Optional[str]:
     return str(best) if best else None
 
 
-def _pok_build() -> Optional[str]:
+def local_newest_build(install_dirs) -> Optional[str]:
+    """
+    The newest build known on this host: POK's notices and the installs
+    themselves. An installed build was downloaded from Steam, so the latest
+    public build is never older than it. Without this floor, a stale
+    steamcmd.net answer after an update (POK deletes its notice once the
+    install is current) looks like "update available" in reverse.
+    """
+    dirs = list(install_dirs)
+    return newest(pok_detected_build(dirs), *(installed_build(d) for d in dirs))
+
+
+def _local_build() -> Optional[str]:
     from engine import store
 
     try:
-        return pok_detected_build(s.install_dir for s in store.servers())
+        return local_newest_build(s.install_dir for s in store.servers())
     except Exception:  # noqa: BLE001 - no database yet, etc.: then steamcmd.net alone
         return None
 
@@ -146,9 +158,9 @@ def latest_build(force: bool = False) -> tuple[Optional[str], str]:
             error = "Steam's answer had no public build id."
     except Exception as exc:  # noqa: BLE001 - network, JSON
         error = f"Could not ask Steam: {exc}"
-    pok = _pok_build()
-    if pok and newest(build, pok) == pok:
-        build, error = pok, ""
+    local = _local_build()
+    if local and newest(build, local) == local:
+        build, error = local, ""
     with _lock:
         _cache.update(at=time.time(), build=build, error=error)
     return build, error
