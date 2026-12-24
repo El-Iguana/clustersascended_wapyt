@@ -117,3 +117,62 @@ def ready_reading_history(logs_dir: Path) -> list[float]:
             if m.group(1):
                 out.append(float(m.group(1)))
     return out
+
+
+# -- the boot's mod check (ASA's CurseForge client, "LogCFCore") ---------------
+# Each boot checks every mod on its -mods list against CurseForge and logs one of:
+#   No need to update existing mod: Dino Depot (942024)
+#   Mod: Winter Wonderland (927090) requires upgrade/downgrade (10348104 -> 10517161)
+#   Request to Install mod 'Winter Wonderland' (modId=927090, fileId=10517161)
+#   Successfully installed mod 'Winter Wonderland' (modId=927090, fileId=10517161)
+#   Error: Failed to install mod (950970), error code=28
+_MOD_CURRENT = re.compile(r"LogCFCore: No need to update existing mod: (.*) \((\d+)\)\s*$")
+_MOD_UPGRADE = re.compile(r"LogCFCore: Mod: (.*) \((\d+)\) requires upgrade/downgrade")
+_MOD_REQUEST = re.compile(r"LogCFCore: Request to Install mod '(.*)' \(modId=(\d+)")
+_MOD_DONE = re.compile(r"LogCFCore: Successfully installed mod '(.*)' \(modId=(\d+)")
+_MOD_ERROR = re.compile(r"LogCFCore: Error: .*?(?:[Mm]od[ =(]+(\d+)|modId=(\d+))")
+
+
+@dataclass
+class ModReport:
+    checked: dict            # id -> name: every mod this boot looked at
+    updated: dict            # id -> name: installed or upgraded this boot
+    failed: dict             # id -> the error line
+    unfinished: dict         # id -> name: asked to install, never said it finished
+
+    def problems(self, expected: list[str]) -> list[str]:
+        """Plain sentences for anything wrong with ``expected`` (mod ids in load order)."""
+        out = []
+        missing = [m for m in expected if m not in self.checked]
+        if missing:
+            out.append(f"not checked this boot: {', '.join(missing)}")
+        if self.failed:
+            out.append("failed: " + ", ".join(f"{self.checked.get(i, i)}" for i in self.failed))
+        if self.unfinished:
+            out.append("did not finish installing: " + ", ".join(self.unfinished.values()))
+        return out
+
+
+def mod_report(text: str, since: datetime) -> ModReport:
+    """The mod check of the boot whose lines are stamped at or after ``since``."""
+    checked, requested, installed, failed = {}, {}, {}, {}
+    for line in text.splitlines():
+        if "LogCFCore" not in line:
+            continue
+        at = stamp(line)
+        if at is None or at < since:
+            continue
+        if m := (_MOD_CURRENT.search(line) or _MOD_UPGRADE.search(line)):
+            checked[m.group(2)] = m.group(1)
+        elif m := _MOD_REQUEST.search(line):
+            requested[m.group(2)] = m.group(1)
+            checked.setdefault(m.group(2), m.group(1))
+        elif m := _MOD_DONE.search(line):
+            installed[m.group(2)] = m.group(1)
+        elif m := _MOD_ERROR.search(line):
+            mod_id = m.group(1) or m.group(2)
+            failed.setdefault(mod_id, line.split("LogCFCore: ", 1)[-1].strip())
+    for mod_id in installed:
+        failed.pop(mod_id, None)          # a retry within the boot that worked
+    unfinished = {i: n for i, n in requested.items() if i not in installed and i not in failed}
+    return ModReport(checked, installed, failed, unfinished)

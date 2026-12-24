@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import os
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from engine import admission, backups, game_settings, logtail, paths, podman, rcon, spec, state, steam, store
@@ -73,6 +73,9 @@ def run(job: dict, log) -> str:
     if kind == "update_cluster":
         return update_cluster(params["cluster"], log, job, warn=params.get("warn") or [],
                               message=params.get("message") or "", restart=params.get("restart", True))
+    if kind == "maintenance_cluster":
+        return maintenance_cluster(params["cluster"], log, job, warn=params.get("warn") or [],
+                                   message=params.get("message") or "", keep=params.get("keep"))
     if kind == "retire_old":
         return retire_old(server_id, log)
     if kind == "remove_map":
@@ -866,11 +869,13 @@ def _remove_dirs(paths: list[str], log) -> None:
 
 # -- updates ------------------------------------------------------------------
 
-def update(server_id: str, log, force: bool = False, make_room: bool = False, job: dict | None = None) -> str:
+def update(server_id: str, log, force: bool = False, make_room: bool = False, job: dict | None = None,
+           backup: bool = True) -> str:
     """
     Bring a map to the latest ASA build: backup → boot once with
     UPDATE_SERVER=TRUE (SteamCMD) → check the build → boot normally if it was
     running. Memory admission applies to the update boot like any start.
+    ``backup=False``: the caller has just backed this map up (maintenance).
     """
     server, cluster, eff, settings = _context(server_id)
     latest, error = steam.latest_build(force=True)
@@ -899,8 +904,9 @@ def update(server_id: str, log, force: bool = False, make_room: bool = False, jo
                 stop(v, log, reason="make room for update")
                 victims.append(v)
     try:
-        set_stage((job or {}).get("id"), "backing_up", "Backing up the world before the update")
-        backups.create(server, cluster, "pre-update", log)
+        if backup:
+            set_stage((job or {}).get("id"), "backing_up", "Backing up the world before the update")
+            backups.create(server, cluster, "pre-update", log)
         copied = False
         if donor:
             try:
@@ -946,7 +952,7 @@ COPY_EXCLUDES = (
     "/Engine/Programs/CrashReportClient/Saved/",
 )
 # A donor with one of these running may be half-written.
-_DONOR_BUSY = frozenset({"update", "update_cluster", "add_map", "restore", "remove_map"})
+_DONOR_BUSY = frozenset({"update", "update_cluster", "maintenance_cluster", "add_map", "restore", "remove_map"})
 
 
 def update_donor(server, latest: str):
@@ -1012,6 +1018,66 @@ def sync_install(src: str, dst: str, log, job_id=None) -> None:
             log(line.strip())
 
 
+def _running_maps(servers: list) -> list:
+    return [s for s in servers
+            if ((podman.inspect(s.container_name) or {}).get("State") or {}).get("Running")]
+
+
+def _stop_all(running: list, log, job_id, reason: str) -> None:
+    """Save and stop every map in ``running`` at once (each ``desired=stopped``)."""
+    import threading
+
+    set_stage(job_id, "stopping", f"Saving and stopping {', '.join(s.name for s in running)}")
+    log(f"Saving and stopping {', '.join(s.name for s in running)}.")
+    failures: dict[str, str] = {}
+
+    def _one(s) -> None:
+        try:
+            _desire(s.id, "stopped")
+            stop(s.id, lambda m, n=s.name: log(f"[{n}] {m}"), reason=reason)
+        except Exception as exc:  # noqa: BLE001 - reported below
+            failures[s.name] = str(exc)
+
+    threads = [threading.Thread(target=_one, args=(s,), name=f"ca-stop-{s.id}") for s in running]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    if failures:
+        raise RuntimeError("Could not stop " + "; ".join(f"{k}: {v}" for k, v in failures.items()))
+
+
+def _start_again(running: list, log, job, after=None) -> tuple[list, list]:
+    """
+    Start ``running`` again one at a time through ``start`` (admission, the
+    gate). ``after(server, since)`` runs once each is up. Returns (back, not back).
+    """
+    from engine.supervisor import abort_flag as _flag
+
+    job_id = (job or {}).get("id")
+    back, not_back = [], []
+    for i, s in enumerate(running, start=1):
+        if cancel_requested(job_id):
+            not_back.extend(r.name for r in running[i - 1:])
+            log("Cancelled: the remaining maps stay stopped.")
+            break
+        _flag(s.id).clear()      # left set by the stop
+        _desire(s.id, "running")
+        set_stage(job_id, "starting", f"Starting {s.name} again ({i} of {len(running)})")
+        log(f"--- Starting {s.name} again ({i} of {len(running)}) ---")
+        since = datetime.now(timezone.utc) - timedelta(seconds=2)
+        try:
+            start(s.id, log, job=job)
+            back.append(s.name)
+        except Exception as exc:  # noqa: BLE001 - carry on with the next map
+            log(f"Starting {s.name} again failed: {exc}")
+            not_back.append(s.name)
+            continue
+        if after:
+            after(s, since)
+    return back, not_back
+
+
 def update_cluster(cluster_id: str, log, job: dict | None = None, warn: list | None = None,
                    message: str = "", restart: bool = True) -> str:
     """
@@ -1020,10 +1086,6 @@ def update_cluster(cluster_id: str, log, job: dict | None = None, warn: list | N
     each map that is behind, one at a time, then (``restart``) start the maps
     that were running again, one at a time through admission.
     """
-    import threading
-
-    from engine.supervisor import abort_flag as _flag
-
     job_id = (job or {}).get("id")
     cluster = store.cluster(cluster_id)
     if cluster is None:
@@ -1036,61 +1098,13 @@ def update_cluster(cluster_id: str, log, job: dict | None = None, warn: list | N
     if not behind:
         return f"Every map in {cluster.name} is already on build {latest}."
 
-    running = [s for s in servers
-               if ((podman.inspect(s.container_name) or {}).get("State") or {}).get("Running")]
+    running = _running_maps(servers)
     if running and warn:
         _count_down(running, warn, message or "Server update", log, job_id)
     if running:
-        set_stage(job_id, "stopping", f"Saving and stopping {', '.join(s.name for s in running)}")
-        log(f"Saving and stopping {', '.join(s.name for s in running)}.")
-        failures: dict[str, str] = {}
-
-        def _one(s) -> None:
-            try:
-                _desire(s.id, "stopped")
-                stop(s.id, lambda m, n=s.name: log(f"[{n}] {m}"), reason="cluster update")
-            except Exception as exc:  # noqa: BLE001 - reported below
-                failures[s.name] = str(exc)
-
-        threads = [threading.Thread(target=_one, args=(s,), name=f"ca-stop-{s.id}") for s in running]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join()
-        if failures:
-            raise RuntimeError("Could not stop " + "; ".join(f"{k}: {v}" for k, v in failures.items()))
-
-    done, failed = [], []
-    for i, s in enumerate(behind, start=1):
-        if cancel_requested(job_id):
-            raise Aborted(f"Cluster update cancelled before {s.name}.")
-        _flag(s.id).clear()      # a flag left by an earlier stop must not abort this boot
-        set_stage(job_id, "updating", f"Updating {s.name} ({i} of {len(behind)})")
-        log(f"--- Updating {s.name} ({i} of {len(behind)}) ---")
-        try:
-            done.append(update(s.id, log, job=job))
-        except Aborted:
-            raise
-        except Exception as exc:  # noqa: BLE001 - carry on with the next map
-            log(f"Updating {s.name} failed: {exc}")
-            failed.append(f"{s.name}: {exc}")
-    back, not_back = [], []
-    if restart and running:
-        for i, s in enumerate(running, start=1):
-            if cancel_requested(job_id):
-                not_back.extend(r.name for r in running[i - 1:])
-                log("Cancelled: the remaining maps stay stopped.")
-                break
-            _flag(s.id).clear()
-            _desire(s.id, "running")
-            set_stage(job_id, "starting", f"Starting {s.name} again ({i} of {len(running)})")
-            log(f"--- Starting {s.name} again ({i} of {len(running)}) ---")
-            try:
-                start(s.id, log, job=job)
-                back.append(s.name)
-            except Exception as exc:  # noqa: BLE001 - carry on with the next map
-                log(f"Starting {s.name} again failed: {exc}")
-                not_back.append(s.name)
+        _stop_all(running, log, job_id, "cluster update")
+    done, failed = _update_each(behind, log, job)
+    back, not_back = _start_again(running, log, job) if restart and running else ([], [])
     summary = " ".join(done) + (" Failed: " + "; ".join(failed) if failed else "")
     if not running:
         summary += " No map was running, so none was started."
@@ -1104,7 +1118,137 @@ def update_cluster(cluster_id: str, log, job: dict | None = None, warn: list | N
     return summary.strip()
 
 
-def _count_down(servers: list, warn: list, message: str, log, job_id) -> None:
+def _update_each(behind: list, log, job, backed_up: frozenset = frozenset()) -> tuple[list, list]:
+    """Update each map in ``behind``, one at a time; maps in ``backed_up`` skip the pre-update backup."""
+    from engine.supervisor import abort_flag as _flag
+
+    job_id = (job or {}).get("id")
+    done, failed = [], []
+    for i, s in enumerate(behind, start=1):
+        if cancel_requested(job_id):
+            raise Aborted(f"Cancelled before updating {s.name}; the maps stay stopped.")
+        _flag(s.id).clear()      # a flag left by an earlier stop must not abort this boot
+        set_stage(job_id, "updating", f"Updating {s.name} ({i} of {len(behind)})")
+        log(f"--- Updating {s.name} ({i} of {len(behind)}) ---")
+        try:
+            done.append(update(s.id, log, job=job, backup=s.id not in backed_up))
+        except Aborted:
+            raise
+        except Exception as exc:  # noqa: BLE001 - carry on with the next map
+            log(f"Updating {s.name} failed: {exc}")
+            failed.append(f"{s.name}: {exc}")
+    return done, failed
+
+
+def maintenance_cluster(cluster_id: str, log, job: dict | None = None, warn: list | None = None,
+                        message: str = "", keep: int | None = None) -> str:
+    """
+    The maintenance restart of a cluster's running maps: count down in chat →
+    save and stop them all → back up each (kind "maintenance") → update every
+    map of the cluster that is behind Steam (no second backup for the ones just
+    backed up) → start the maps that were running again, one at a time, and
+    read each boot's mod check (ASA updates mods from CurseForge as it boots).
+
+    Fails (so it shows) if a map did not come back or a mod did not update;
+    whatever could be done is still done first.
+    """
+    job_id = (job or {}).get("id")
+    cluster = store.cluster(cluster_id)
+    if cluster is None:
+        raise RuntimeError("Unknown cluster.")
+    servers = sorted(store.servers(cluster_id), key=lambda s: s.priority)
+    running = _running_maps(servers)
+    if not running:
+        return f"No map in {cluster.name} was running; nothing to do."
+    log(f"Maintenance restart of {', '.join(s.name for s in running)}.")
+    if warn:
+        _count_down(running, warn, message or "Maintenance restart", log, job_id,
+                    stage="Restart in", called_off="The maintenance restart was called off.",
+                    now_text="Restarting now for maintenance. Back in a few minutes!")
+    _stop_all(running, log, job_id, "maintenance")
+
+    backed, not_backed = set(), []
+    for i, s in enumerate(running, start=1):
+        if cancel_requested(job_id):
+            raise Aborted(f"Cancelled before backing up {s.name}; the maps stay stopped.")
+        set_stage(job_id, "backing_up", f"Backing up {s.name} ({i} of {len(running)})")
+        log(f"--- Backing up {s.name} ({i} of {len(running)}) ---")
+        try:
+            backups.create(s, cluster, "maintenance", log, keep=keep)
+            backed.add(s.id)
+        except Exception as exc:  # noqa: BLE001 - its update makes its own backup instead
+            log(f"Backing up {s.name} failed: {exc}")
+            not_backed.append(s.name)
+
+    latest, error = steam.latest_build(force=True)
+    if latest:
+        behind = [s for s in servers if steam.installed_build(s.install_dir) != latest]
+        log(f"Latest build {latest}{' (' + error + ')' if error else ''}; "
+            f"behind: {', '.join(s.name for s in behind) or 'none'}.")
+    else:
+        # An update boot of every map "just in case" would double the downtime of
+        # every maintenance run while Steam is unreachable; Auto-update catches up.
+        behind = []
+        log(f"Could not find the latest build ({error or 'no answer'}); game updates skipped this time.")
+    updated, update_failed = _update_each(behind, log, job, frozenset(backed))
+
+    mods: dict[str, list[str]] = {}
+    mod_problems: list[str] = []
+
+    def check_mods(s, since) -> None:
+        _s, _c, eff, _st = _context(s.id)
+        expected = [str(m) for m in eff.get("mod_ids") or []]
+        if not expected:
+            return
+        try:
+            text = logtail.log_path(s.saved_dir).read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            log(f"Could not read {s.name}'s log for its mod check ({exc}).")
+            mod_problems.append(f"{s.name}: mod check not found in its log")
+            return
+        report = logtail.mod_report(text, since)
+        problems = report.problems(expected)
+        if report.updated:
+            mods[s.name] = list(report.updated.values())
+        log(f"{s.name}: {len(report.checked)} of {len(expected)} mods checked"
+            + (f"; updated {', '.join(report.updated.values())}" if report.updated else "; all up to date")
+            + (f"; {'; '.join(problems)}" if problems else "") + ".")
+        mod_problems.extend(f"{s.name}: {p}" for p in problems)
+
+    back, not_back = _start_again(running, log, job, after=check_mods)
+
+    parts = []
+    if backed:
+        parts.append(f"Backed up {', '.join(s.name for s in running if s.id in backed)}.")
+    if not_backed:
+        parts.append(f"Backup failed: {', '.join(not_backed)}.")
+    if updated:
+        parts.append(" ".join(updated))
+    elif latest:
+        parts.append(f"Game up to date (build {latest}).")
+    else:
+        parts.append("Game updates skipped (Steam did not answer).")
+    if update_failed:
+        parts.append("Update failed: " + "; ".join(update_failed) + ".")
+    if mods:
+        parts.append("Mods updated: " + "; ".join(f"{k}: {', '.join(v)}" for k, v in mods.items()) + ".")
+    else:
+        parts.append("Mods up to date.")
+    if mod_problems:
+        parts.append("Mod problems: " + "; ".join(mod_problems) + ".")
+    if back:
+        parts.append(f"Running again: {', '.join(back)}.")
+    if not_back:
+        parts.append(f"Not started again: {', '.join(not_back)}.")
+    summary = " ".join(parts)
+    if not_back or mod_problems or update_failed or not_backed:
+        raise RuntimeError(summary)
+    return summary
+
+
+def _count_down(servers: list, warn: list, message: str, log, job_id, stage: str = "Update in",
+                called_off: str = "The update was called off.",
+                now_text: str = "Updating now. The server will be back in a while!") -> None:
     """Warn every running map's players at each mark (minutes), all maps at once."""
     marks = sorted({int(m) for m in warn if int(m) > 0}, reverse=True)
 
@@ -1120,12 +1264,12 @@ def _count_down(servers: list, warn: list, message: str, log, job_id) -> None:
         text = f"{message} in {minutes} minute{'s' if minutes != 1 else ''}."
         say(text)
         log(f"Warned players: {text}")
-        set_stage(job_id, "warning", f"Update in {minutes} min", None)
+        set_stage(job_id, "warning", f"{stage} {minutes} min", None)
         following = marks[i + 1] if i + 1 < len(marks) else 0
         end = time.time() + (minutes - following) * 60 * WARN_UNIT
         while time.time() < end:
             if cancel_requested(job_id):
-                say("The update was called off.")
-                raise Aborted("Cluster update cancelled during the countdown; nothing was stopped.")
+                say(called_off)
+                raise Aborted("Cancelled during the countdown; nothing was stopped.")
             time.sleep(min(POLL_S, max(0.0, end - time.time())))
-    say("Updating now. The server will be back in a while!")
+    say(now_text)

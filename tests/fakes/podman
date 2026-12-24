@@ -6,7 +6,7 @@ A fake podman for orchestrator tests. State lives in $FAKE_PODMAN_STATE/state.js
                                "on_start": "ready" | "hang" | "exit" | "silent",
                                "ready_gb": 16.5}}}
 
-``start`` marks the container running and, per ``on_start``, appends a
+``start`` marks the container running, logs any ``boot_lines``, and, per ``on_start``, appends a
 stamped "advertising for join" (or "Hang detected") line to its
 ShooterGame.log, or leaves it exited.
 """
@@ -137,6 +137,8 @@ def main(argv):
             c["state"], c["exit_code"] = "exited", 1
         else:
             c["state"] = "running"
+            for line in c.get("boot_lines") or []:     # e.g. the boot's mod check
+                log(c["saved_dir"], line)
             if mode == "ready":
                 log(c["saved_dir"], "Server has completed startup and is now advertising for join. "
                     f"({c.get('ready_gb', 16.5):.2f}GB Mem)")

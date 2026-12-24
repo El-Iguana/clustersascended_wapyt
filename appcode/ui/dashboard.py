@@ -27,7 +27,8 @@ STAGES = {
     "stopping": "Saving and stopping", "force_stopping": "Force stopping", "making_room": "Making room", "backing_up": "Backing up",
     "restoring": "Unpacking the backup", "updating": "Updating", "warning": "Counting down in chat", "copying": "Copying game files",
 }
-CANCELLABLE = ("start", "restart", "make_room_start", "update", "warned_restart", "add_map", "update_cluster")
+CANCELLABLE = ("start", "restart", "make_room_start", "update", "warned_restart", "add_map", "update_cluster",
+               "maintenance_cluster")
 
 # Map colours for the memory bar, by position in the cluster list.
 
@@ -150,6 +151,7 @@ class DashboardView:
         for i, j in enumerate(queue, start=1):
             what = (j["kind"].replace("make_room_start", "make room and start")
                     .replace("warned_restart", "restart with a countdown")
+                    .replace("maintenance_cluster", "maintenance restart")
                     .replace("add_map", "add a map").replace("_", " "))
             stage = STAGES.get(j.get("stage") or j["state"], j.get("stage") or j["state"])
             tries = f" · try {j['attempt']}" if (j.get("attempt") or 0) > 1 else ""

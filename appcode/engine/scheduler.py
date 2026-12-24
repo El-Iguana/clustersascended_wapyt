@@ -10,6 +10,10 @@ poller tick. Times are the host's local time; ``days`` are 0 (Monday) to 6.
 * update:  only when a map is behind Steam's latest build (as last looked up):
            one cluster-update job: countdown, save and stop, update each map
            that is behind, start the ones that were running again.
+* maintenance: when a map is running, one maintenance job: countdown, save and
+           stop the running maps, back each up (``keep`` per map), update any
+           map that is behind, start the running ones again (each boot updates
+           its mods, and the job checks it did).
 
 A run missed by more than an hour (the app was down) is skipped for
 restarts and updates and caught up for backups.
@@ -25,8 +29,10 @@ DEFAULTS = {
     "backup": {"at": "04:00", "enabled": True, "params": {"keep": 7}},
     "restart": {"at": "05:00", "enabled": False, "params": {"warn": [15, 5, 1], "message": "Daily restart"}},
     "update": {"at": "06:00", "enabled": False, "params": {"warn": [15, 5, 1], "message": "Server update"}},
+    "maintenance": {"at": "05:00", "enabled": False,
+                    "params": {"warn": [15, 5, 1], "message": "Maintenance restart", "keep": 7}},
 }
-DISRUPTIVE = ("restart", "update")
+DISRUPTIVE = ("restart", "update", "maintenance")
 ALL_DAYS = [0, 1, 2, 3, 4, 5, 6]
 LATE_S = 3600
 
@@ -53,7 +59,7 @@ def next_run(at: str, days: list, after: float) -> float:
 
 
 def ensure_defaults(now: float | None = None) -> None:
-    """Every cluster gets its schedules (nightly backup on, daily restart and auto-update off)."""
+    """Every cluster gets its schedules (nightly backup on; the others off)."""
     now = now or time.time()
     for c in store.clusters():
         have = {s["kind"] for s in store.schedules(c.id)}
@@ -127,4 +133,15 @@ def _run(sch: dict, by: str = "schedule") -> str:
             return r.get("error") or "Could not queue the update."
         return (f"Updating {', '.join(behind)} to build {latest}." if latest and not error
                 else "Checking Steam and updating any map that is behind.")
+    if sch["kind"] == "maintenance":
+        names = [s.name for s in servers if state.phase(s.id) == "ready"]
+        if not names:
+            return "No map was running."
+        r = supervisor.enqueue_maintenance(sch["cluster"], requested_by=by,
+                                           warn=sch["params"].get("warn") or [15, 5, 1],
+                                           message=sch["params"].get("message") or "Maintenance restart",
+                                           keep=int(sch["params"].get("keep", 7)))
+        if not r.get("ok"):
+            return r.get("error") or "Could not queue the maintenance restart."
+        return f"Maintenance restart of {', '.join(names)}."
     return f"Unknown schedule kind {sch['kind']}."

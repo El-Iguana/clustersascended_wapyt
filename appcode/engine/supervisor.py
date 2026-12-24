@@ -30,7 +30,7 @@ LANES = ("lifecycle", "stop", "io")
 KIND_LANE = {"start": "lifecycle", "restart": "lifecycle", "make_room_start": "lifecycle",
              "adopt": "lifecycle", "rollback": "lifecycle", "update": "lifecycle",
              "restore": "lifecycle", "warned_restart": "lifecycle", "add_map": "lifecycle",
-             "update_cluster": "lifecycle", "remove_map": "lifecycle", "retire_old": "lifecycle",
+             "update_cluster": "lifecycle", "maintenance_cluster": "lifecycle", "remove_map": "lifecycle", "retire_old": "lifecycle",
              "stop": "stop", "backup": "io"}
 ACTIVE = ("queued", "running")
 
@@ -157,7 +157,9 @@ def enqueue(kind: str, server_id: str, requested_by: str = "admin", params: dict
 
 
 CANCELLABLE = frozenset({"start", "restart", "make_room_start", "update", "warned_restart", "add_map",
-                         "update_cluster"})
+                         "update_cluster", "maintenance_cluster"})
+# One job for a whole cluster (``server`` NULL, the cluster and its maps in params).
+CLUSTER_JOBS = {"update_cluster": "update", "maintenance_cluster": "maintenance restart"}
 
 
 def enqueue_update_cluster(cluster_id: str, requested_by: str = "admin", warn: list | None = None,
@@ -167,23 +169,39 @@ def enqueue_update_cluster(cluster_id: str, requested_by: str = "admin", warn: l
     start the ones that were running again (one job). ``warn`` (minutes) counts
     down in game chat first.
     """
+    return _enqueue_cluster_job("update_cluster", cluster_id, requested_by, "update all",
+                                {"warn": list(warn or []), "message": message, "restart": True})
+
+
+def enqueue_maintenance(cluster_id: str, requested_by: str = "admin", warn: list | None = None,
+                        message: str = "", keep: int | None = None) -> dict:
+    """
+    The maintenance restart (one job): countdown, save and stop the running
+    maps, back each up, update what is behind, start them again with their
+    mods checked (lifecycle.maintenance_cluster).
+    """
+    return _enqueue_cluster_job("maintenance_cluster", cluster_id, requested_by, "maintenance",
+                                {"warn": list(warn or []), "message": message, "keep": keep})
+
+
+def _enqueue_cluster_job(kind: str, cluster_id: str, requested_by: str, label: str, extra: dict) -> dict:
     cluster = store.cluster(cluster_id)
     if cluster is None:
         return {"ok": False, "error": "Unknown cluster."}
     ids = [s.id for s in store.servers(cluster_id)]
     with _enqueue_lock:
         for j in store.jobs(limit=200, states=ACTIVE):
-            if j["kind"] == "update_cluster" and j["params"].get("cluster") == cluster_id:
-                return {"ok": False, "error": f"{cluster.name} is already being updated."}
+            if j["kind"] in CLUSTER_JOBS and j["params"].get("cluster") == cluster_id:
+                return {"ok": False, "error": f"{cluster.name} already has a {CLUSTER_JOBS[j['kind']]} "
+                                              f"{'under way' if j['state'] == 'running' else 'queued'}."}
             if j["server"] in ids and j["lane"] != "io":
                 name = store.server(j["server"]).name
                 return {"ok": False, "error": f"{name} has a {j['kind']} job {j['state']}; "
                                               "wait for it or cancel it first."}
-        params = {"cluster": cluster_id, "servers": ids, "name": f"{cluster.name} (update all)",
-                  "warn": list(warn or []), "message": message, "restart": True}
-        job_id = store.add_job("lifecycle", "update_cluster", None, params, requested_by)
+        params = {"cluster": cluster_id, "servers": ids, "name": f"{cluster.name} ({label})", **extra}
+        job_id = store.add_job("lifecycle", kind, None, params, requested_by)
         store.set_job(job_id, stage="queued")
-        store.audit(requested_by, "update cluster", cluster_id, {})
+        store.audit(requested_by, kind.replace("_", " "), cluster_id, {})
     _wake["lifecycle"].set()
     position = next((i for i, j in enumerate(queue(), start=1) if j["id"] == job_id), None)
     return {"ok": True, "job": store.job(job_id), "position": position}
@@ -229,7 +247,7 @@ def cancel(job_id: int) -> dict:
 
 
 # Killing a map mid-way through these could break its install or its files.
-FORCE_STOP_UNSAFE = frozenset({"update", "update_cluster", "restore", "add_map", "remove_map", "adopt",
+FORCE_STOP_UNSAFE = frozenset({"update", "update_cluster", "maintenance_cluster", "restore", "add_map", "remove_map", "adopt",
                                "rollback", "retire_old"})
 
 

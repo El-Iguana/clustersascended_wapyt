@@ -476,9 +476,9 @@ def save_schedule(cluster_id: str, kind: str, values: dict) -> None:
     if not days:
         raise Invalid("Pick at least one day.")
     params = dict(scheduler.DEFAULTS[kind]["params"])
-    if kind == "backup":
+    if kind in ("backup", "maintenance"):
         params["keep"] = _int(values.get("keep", 7), "Backups to keep", 1, 60)
-    else:
+    if kind != "backup":
         warn = values.get("warn") or [15, 5, 1]
         if isinstance(warn, str):
             warn = [w for w in re.split(r"[\s,]+", warn) if w]
