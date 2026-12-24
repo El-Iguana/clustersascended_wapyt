@@ -219,6 +219,26 @@ in `~/asa-cluster`). Full plan: `~/.claude/plans/tender-meandering-panda.md`.
   it queues anyway (the job checks Steam itself). Missed by >1 h → skipped, like restarts.
 - The cluster tab is now "Backups & schedules".
 
+## Maintenance restart (2026-12-24)
+
+- Fourth schedule kind `maintenance` (per cluster, default off, 05:00, warn 15/5/1, "Maintenance restart",
+  keep 7) → one `maintenance_cluster` job (lifecycle lane, `server` NULL, like `update_cluster`;
+  `supervisor.CLUSTER_JOBS` allows one cluster job per cluster at a time). Nothing running → nothing done.
+- `lifecycle.maintenance_cluster`: countdown on the running maps → `_stop_all` → back up each (kind
+  `maintenance`, `keep` from the schedule) → `steam.latest_build(force=True)` and `_update_each` for every
+  map of the cluster that is behind (`update(backup=False)` for maps just backed up; stopped maps get the
+  usual pre-update backup) → `_start_again` the maps that were running. If Steam does not answer, game
+  updates are skipped (an update boot of every map each run would double the downtime).
+- **Mods update themselves at boot**: ASA's CurseForge client (`LogCFCore`) checks every `-mods` id and
+  downloads newer files. After each start the job reads that boot's check (`logtail.mod_report`, lines
+  stamped after the start): every expected id must be checked ("No need to update existing mod" /
+  "requires upgrade/downgrade" / "Request to Install"), none may fail (`Error: … mod (id)`, unless a later
+  "Successfully installed" for it), and no requested install may go unfinished.
+- The job **fails** (summary keeps everything) if a backup, an update, a start or a mod check failed, so it
+  shows; everything that could be done is done first. Cancel after the stop leaves the maps stopped
+  (same as Update all).
+- The schedule card warns when Daily restart is on as well (maintenance is a superset of it).
+
 ## Memory history (2026-11-19)
 
 - `engine/history.py`: the poller records once a minute into `mem_samples` (migration 7): each running

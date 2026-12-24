@@ -31,7 +31,7 @@ from engine import podman, rcon, state, steam, store
 from engine.models import effective
 
 # Kept per map and kind; pinned backups are never pruned.
-KEEP = {"scheduled": 7, "manual": 10, "pre-update": 3, "pre-restore": 3}
+KEEP = {"scheduled": 7, "manual": 10, "pre-update": 3, "pre-restore": 3, "maintenance": 7}
 
 
 def backup_dir(cluster, server) -> Path:

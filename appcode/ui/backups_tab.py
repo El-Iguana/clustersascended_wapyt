@@ -1,6 +1,6 @@
 """
 A cluster's backups and schedules (``#/cluster/<id>/backups``): the nightly
-backup, daily restart and auto-update, and every map's backups with Restore, Keep and
+backup, daily restart, maintenance restart and auto-update, and every map's backups with Restore, Keep and
 Delete.
 """
 from __future__ import annotations
@@ -15,7 +15,7 @@ from ui.common import Listeners, attr, closest, esc, failed, spawn, toast
 GiB = 1024 ** 3
 DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 KINDS = {"scheduled": "Nightly", "manual": "By hand", "pre-update": "Before an update",
-         "pre-restore": "Before a restore"}
+         "pre-restore": "Before a restore", "maintenance": "Maintenance"}
 
 
 def when(ts) -> str:
@@ -95,6 +95,25 @@ class BackupsTab:
                 f'<label class="ca-sched-row">Warn players <input data-sched="restart" name="warn" value="{esc(warn)}"> '
                 f'minutes before</label><label class="ca-sched-row">Message <input data-sched="restart" name="message" '
                 f'value="{esc(r["params"].get("message", "Daily restart"))}"></label>'))
+        mt = scheds.get("maintenance")
+        if mt:
+            warn = ", ".join(str(w) for w in mt["params"].get("warn") or [15, 5, 1])
+            clash = (' <strong>Daily restart is on too: turn one of them off.</strong>'
+                     if mt["enabled"] and (r or {}).get("enabled") else "")
+            cards.append(_schedule_card(
+                mt, "Maintenance restart", "mdi-wrench-clock",
+                "For the maps that are running: players see a countdown in chat, every running map is saved "
+                "and stopped, each one is backed up, any map behind Steam's latest ARK build is updated, and the "
+                "maps that were running start again one at a time. Each start updates its mods from CurseForge, "
+                "and the job checks every mod was checked and none failed. Stopped maps stay stopped. "
+                f"It does everything Daily restart does, and more.{clash}",
+                f'<label class="ca-sched-row">Warn players <input data-sched="maintenance" name="warn" '
+                f'value="{esc(warn)}"> minutes before</label><label class="ca-sched-row">Message '
+                f'<input data-sched="maintenance" name="message" '
+                f'value="{esc(mt["params"].get("message", "Maintenance restart"))}"></label>'
+                f'<label class="ca-sched-row">Keep the newest <input type="number" min="1" max="60" '
+                f'data-sched="maintenance" name="keep" value="{mt["params"].get("keep", 7)}"> maintenance '
+                f'backups per map</label>'))
         u = scheds.get("update")
         if u:
             warn = ", ".join(str(w) for w in u["params"].get("warn") or [15, 5, 1])
@@ -205,6 +224,9 @@ class BackupsTab:
     async def _run_schedule(self, schedule_id: int, kind: str) -> None:
         text = {"backup": "Back up every map now?",
                 "restart": "Restart every running map now, with the countdown in chat?",
+                "maintenance": "Run the maintenance restart now? Players on the running maps get the countdown "
+                               "in chat, then those maps are saved, stopped, backed up, updated if ARK has a "
+                               "new build, and started again with their mods updated.",
                 "update": "Check for an ARK update now? If a map is behind, players get the countdown in chat, "
                           "then the maps are updated and the ones that were running start again."}.get(kind, "Run now?")
         if not await message.confirm(text, title="Run now", ok_text="Run now"):
